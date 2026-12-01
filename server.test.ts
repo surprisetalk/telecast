@@ -25,7 +25,7 @@ function dbTest(name: string, fn: () => Promise<void>) {
   });
 }
 
-Deno.test("server: serves the app, app routes, and a resized thumb, and with no database /search and /feeds.json answer 500", async () => {
+Deno.test("server: serves the app, app routes, and a resized thumb, with no database /search and /feeds.json answer 500, and with no fence it logs fence: open", async () => {
   const png = await sharp({ create: { width: 600, height: 400, channels: 3, background: "#00f" } }).png().toBuffer();
   const server = await boot(NO_DB);
   const upstream = Deno.serve(
@@ -83,6 +83,9 @@ Deno.test("server: serves the app, app routes, and a resized thumb, and with no 
     assertEquals(thumb.headers.get("content-type"), "image/webp");
     const meta = await sharp(new Uint8Array(await thumb.arrayBuffer())).metadata();
     assertEquals([meta.format, meta.width], ["webp", 256]);
+
+    // No fence guards the test server, so its start-up fetch of port 2 is refused at once. On pc, status reads "fence: holds".
+    assertStringIncludes(server.log(), "fence: open. Expected http://127.0.0.1:2/ to time out, received at once");
   } finally {
     await server.stop();
     await upstream.shutdown();

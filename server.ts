@@ -37,6 +37,27 @@ await sweepCaches();
 // A rejected sweep is unhandled, so the server crashes and systemd restarts it. unrefTimer lets SIGTERM's graceful shutdown
 // finish: deno serve waits for the event loop to drain, and a ref'd interval never drains.
 Deno.unrefTimer(setInterval(sweepCaches, 3_600_000));
+// telecast-web on pc may not reach pc's own loopback or LAN, because the proxies fetch any URL. The systemd fence drops the packets, so a
+// fenced fetch times out. Nothing listens on port 2, so an unfenced fetch is refused at once. fetch itself refuses port 1.
+// NOTE: The server probes its fence once at start, and status reads the line from the journal of this run. Alternative: status asks
+// /proxy/rss/ for port 2 through the tunnel. The proxy waits 15 s on the dropped connection, so status took 15 s. Cost: a fence lifted
+// without a restart goes unseen until the next start. The fence lives in the unit, and NixOS restarts a unit whose config changes.
+const FENCE_TARGET = "http://127.0.0.1:2/";
+// A refused loopback connection fails in under 1 ms.
+const FENCE_TIMEOUT_MS = 2_000;
+// scripts/status.ts reads "fence: holds" from the journal. stderr, so the test harness reads the line too.
+fetch(FENCE_TARGET, { signal: AbortSignal.timeout(FENCE_TIMEOUT_MS) }).then(
+  async (res) => {
+    await res.body?.cancel();
+    console.error(`fence: open. Expected no answer from ${FENCE_TARGET}, received ${res.status}.`);
+  },
+  (e) =>
+    console.error(
+      e instanceof DOMException && e.name === "TimeoutError"
+        ? "fence: holds"
+        : `fence: open. Expected ${FENCE_TARGET} to time out, received at once: ${e instanceof Error ? e.message : e}`,
+    ),
+);
 let feedsOpen = false;
 const PUBLIC = `${import.meta.dirname}/public`;
 

@@ -1,27 +1,66 @@
 #!/usr/bin/env bash
+# Offline and on committed files only: it reaches no host but loopback. Check with: unshare -rn sh -c 'ip link set lo up && .githooks/pre-commit'
 set -e
+shopt -s globstar
 
 # NixOS keeps libstdc++ off the loader path, and sharp's addon links it. telecast-web on pc sets the same variable.
 if [ -e /etc/NIXOS ]; then export LD_LIBRARY_PATH="$(dirname "$(gcc -print-file-name=libstdc++.so.6)")"; fi
+export DENO_NO_UPDATE_CHECK=1
+# npx asks the npm registry on each run unless npm runs offline. go fetches a missing module or toolchain unless these stop it.
+export npm_config_offline=true GOPROXY=off GOTOOLCHAIN=local
 
-# --no-install: a missing dev dependency fails here. Plain npx runs the newest release from the registry instead.
-npx --no-install elm-format --validate src/ tests/
-deno fmt --check server*.ts functions/ scripts/
-deno lint server*.ts functions/ scripts/
-npx --no-install elm make src/Main.elm --output=/dev/null
-# elm-test exits 0 when it crashes before running a test (e.g. listen EPERM on its socket), so check its summary line.
-# elm-test calls process.exit right after its last write. Node writes to a pipe asynchronously, so a pipe loses the tail of the
-# report in about 1 run of 25. Node writes to a file synchronously.
+# NOTE: Each .env key gets a dead value here, so no test reaches pc's live database or bucket through the caller's shell, and a
+# deno task with --env-file=.env fills no key from .env. Alternative: unset the keys. --env-file then fills each unset key from .env.
+dead_keys="DATABASE_URL PGHOST PGUSER PGPASSWORD SHELOB_ACCOUNT_ID SHELOB_ACCESS_KEY_ID SHELOB_SECRET_ACCESS_KEY SHELOB_BUCKET"
+for k in $dead_keys; do export "$k=hook"; done
+# Nothing listens on port 1, and no socket lives in /nonexistent.
+export DATABASE_URL=postgres://hook:hook@127.0.0.1:1/hook PGHOST=/nonexistent
+if [ -e .env ]; then
+  for k in $(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' .env); do
+    case " $dead_keys " in
+      *" $k "*) ;;
+      *)
+        echo "pre-commit: expected a dead test value for each key in .env, received $k with none. A test could read the live $k. Add $k to dead_keys in .githooks/pre-commit." >&2
+        exit 1
+        ;;
+    esac
+  done
+fi
+
 report=$(mktemp)
-trap 'rm -f "$report"' EXIT
-code=0
-npx --no-install elm-test --report=json >"$report" || code=$?
-summary=$(tail -n 1 "$report")
-echo "$summary" | jq -e '.event == "runComplete" and .failed == "0" and (.passed | tonumber) > 0 and .autoFail == null' >/dev/null || {
-  echo "elm-test: expected a runComplete line with failed 0, passed > 0, autoFail null. Received exit $code and: ${summary:-<no output>}. Run npx elm-test to see why." >&2
+lane=$(mktemp)
+trap 'rm -f "$report" "$lane"' EXIT
+
+# The deno tests take most of the time, so the other checks run beside them.
+(
+  # --no-install: a missing dev dependency fails here. Plain npx runs the newest release from the registry instead.
+  npx --no-install elm-format --validate src/ tests/
+  deno fmt --check server*.ts functions/ scripts/
+  deno lint server*.ts functions/ scripts/
+  npx --no-install elm make src/Main.elm --output=/dev/null
+  # elm-test exits 0 when it crashes before running a test (e.g. listen EPERM on its socket), so check its summary line.
+  # elm-test calls process.exit right after its last write. Node writes to a pipe asynchronously, so a pipe loses the tail of the
+  # report in about 1 run of 25. Node writes to a file synchronously.
+  code=0
+  npx --no-install elm-test --report=json >"$report" || code=$?
+  summary=$(tail -n 1 "$report")
+  echo "$summary" | jq -e '.event == "runComplete" and .failed == "0" and (.passed | tonumber) > 0 and .autoFail == null' >/dev/null || {
+    echo "elm-test: expected a runComplete line with failed 0, passed > 0, autoFail null. Received exit $code and: ${summary:-<no output>}. Run npx elm-test to see why." >&2
+    exit 1
+  }
+  # The type check. deno check fetches a missing npm package even with --cached-only, and deno test --cached-only fails instead.
+  deno test --cached-only --no-run server*.ts functions/**/*.ts scripts/**/*.ts
+  cd tui && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+) >"$lane" 2>&1 &
+lane_pid=$!
+
+test_code=0
+# --no-check: the lane above checks every file.
+deno test -A --cached-only --parallel --no-check server.test.ts functions/ scripts/ || test_code=$?
+lane_code=0
+wait "$lane_pid" || lane_code=$?
+cat "$lane"
+if [ "$test_code" != 0 ] || [ "$lane_code" != 0 ]; then
+  echo "pre-commit: expected the deno tests and the other checks to exit 0, received $test_code and $lane_code. Read the output above." >&2
   exit 1
-}
-deno check server*.ts functions/ scripts/
-# --no-check: the line above checks every test file, and a second check costs about 2 s.
-deno test -A --parallel --no-check server.test.ts functions/ scripts/
-(cd tui && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
+fi

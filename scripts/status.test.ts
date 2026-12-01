@@ -5,11 +5,12 @@ import {
   cacheBytes,
   countBusy,
   dbStats,
-  fenceHolds,
   grade,
+  httpsRemote,
   lastFinishAgeS,
   lastRunAgeS,
   Measurements,
+  parseInvocationId,
   parseLsRemote,
   parseMemory,
   parseStartS,
@@ -99,12 +100,9 @@ Deno.test("dbStats: a password with a bare % names the fix and hides the passwor
   assert(!(err as Error).message.includes("p%zzw"), (err as Error).message);
 });
 
-Deno.test("fenceHolds: only a timeout from the feed proxy means pc's loopback is unreachable", () => {
-  assertEquals(fenceHolds(500, "Network error fetching http://127.0.0.1:2/ (raw input: x): Timed out after 15000 ms fetching x"), true);
-  assertEquals(fenceHolds(500, "Network error fetching http://127.0.0.1:2/ (raw input: x): Connection refused (os error 111)"), false);
-  assertEquals(fenceHolds(400, "Not a valid feed at http://127.0.0.1:2/"), false);
-  assertEquals(fenceHolds(500, "Upstream feed fetch failed for http://127.0.0.1:2/: HTTP 404"), false);
-  assertThrows(() => fenceHolds(502, "error code: 502"), Error, "Check that telecast-web on pc serves the site.");
+Deno.test("parseInvocationId: reads the id of telecast-web's run, and a stopped unit throws", () => {
+  assertEquals(parseInvocationId("InvocationID=3b80c764bf624adab32f18cefdc7b77a\n"), "3b80c764bf624adab32f18cefdc7b77a");
+  assertThrows(() => parseInvocationId("InvocationID=\n"), Error, "Check that telecast-web is running");
 });
 
 Deno.test("cacheBytes: sums files and skips an entry that vanished or dangles", async () => {
@@ -157,6 +155,9 @@ Deno.test("deploy: a web process older than the HEAD reflog serves no known comm
   const sha = "e70f926399d4b1a3673ce4ecbb1248fcfbdb7022";
   assertEquals(parseLsRemote(`${sha}\trefs/heads/main\n`), sha);
   assertThrows(() => parseLsRemote(""), Error, "git ls-remote");
+  assertEquals(httpsRemote("git@github.com:surprisetalk/telecast.git\n"), "https://github.com/surprisetalk/telecast.git");
+  assertEquals(httpsRemote("https://github.com/surprisetalk/telecast"), "https://github.com/surprisetalk/telecast");
+  assertThrows(() => httpsRemote("git@gitlab.com:a/b.git"), Error, "origin");
 });
 
 Deno.test("countBusy: counts busy lines in the window", () => {

@@ -1,19 +1,14 @@
 import db from "postgres";
 
 const SITE = "https://telecast.company";
-const TIMEOUT_MS = 10_000;
-// The two counts scan every channel row. snitch kills a status command at 300 s.
-const DB_TIMEOUT_MS = 150_000;
+// The status check answers within 1 s. A probe still running after PROBE_MS reads as failed, and Deno.exit ends it.
+const PROBE_MS = 800;
 // A run or a refresh up to 5 min in the future is clock skew. Beyond that, the clock or the data is wrong.
 const SKEW_S = 300;
 const DAY_S = 86_400;
 const SEARCH_URL = `${SITE}/search?q=tag:featured`;
-// telecast-web on pc may not reach pc's own loopback or LAN. The systemd fence drops the packets, so a fenced fetch
-// times out. Nothing listens on port 2, so an unfenced fetch is refused at once. fetch itself refuses port 1.
-const FENCE_TARGET = "http://127.0.0.1:2/";
-const FENCE_URL = `${SITE}/proxy/rss/${encodeURIComponent(FENCE_TARGET)}`;
-// The feed proxy waits 15 s on a dropped connection before it answers 500.
-const FENCE_TIMEOUT_MS = 30_000;
+// server.ts logs this line when its start-up fetch of pc's loopback times out.
+const FENCE_HOLDS = "fence: holds";
 // systemd logs this MESSAGE_ID with JOB_RESULT=done when a unit's start job succeeds: for a oneshot, a run that exited 0.
 const JOB_DONE_ID = "39f53479d3a045ac8e11786248231fbf";
 
@@ -80,23 +75,30 @@ export function grade(m: Measurements): { name: string; score: number }[] {
   return cs;
 }
 
-async function measured<T>(what: string, ms: number, f: () => Promise<T>): Promise<Measured<T>> {
+// The timer bounds every probe, also one with no abort signal, like a postgres.js query.
+async function measured<T>(what: string, f: () => Promise<T>): Promise<Measured<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return { ok: await f() };
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out after ${PROBE_MS} ms ${what}`)), PROBE_MS);
+    });
+    return { ok: await Promise.race([f(), late]) };
   } catch (e) {
     const msg = e instanceof DOMException && e.name === "TimeoutError"
-      ? `Timed out after ${ms} ms ${what}`
+      ? `Timed out after ${PROBE_MS} ms ${what}`
       : e instanceof Error
       ? e.message
       : String(e);
     return { error: msg };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function searchMs(): Promise<number> {
   const url = SEARCH_URL;
   const t0 = performance.now();
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(PROBE_MS) });
   const body = await res.text();
   const ms = performance.now() - t0;
   if (res.status !== 200) throw new Error(`Expected HTTP 200 from ${url}, received ${res.status} ${res.statusText}.`);
@@ -112,21 +114,24 @@ async function searchMs(): Promise<number> {
   return ms;
 }
 
-export function fenceHolds(status: number, body: string): boolean {
-  if (status === 500 && body.startsWith("Network error fetching")) return body.includes("Timed out after");
-  if ((status === 400 && body.startsWith("Not a valid feed")) || (status === 500 && body.startsWith("Upstream feed fetch failed"))) {
-    return false;
+export function parseInvocationId(text: string): string {
+  const m = /^InvocationID=([0-9a-f]{32})$/m.exec(text);
+  if (!m) {
+    throw new Error(
+      `Expected "InvocationID=<32 hex digits>" from systemctl show telecast-web, received: ${
+        text.slice(0, 200)
+      }. Check that telecast-web is running on this host.`,
+    );
   }
-  throw new Error(
-    `Expected a 500 "Network error fetching ..." from the feed proxy at ${FENCE_URL}, received ${status}: ${
-      body.slice(0, 200)
-    }. Check that telecast-web on pc serves the site.`,
-  );
+  return m[1];
 }
 
+// The fence lives in the unit, so it changes only with a restart, and each start of the server probes it once.
 async function fenceProbe(): Promise<boolean> {
-  const res = await fetch(FENCE_URL, { signal: AbortSignal.timeout(FENCE_TIMEOUT_MS) });
-  return fenceHolds(res.status, await res.text());
+  const id = parseInvocationId(await run("systemctl", ["show", "telecast-web", "--property=InvocationID"]));
+  const match = `MESSAGE=${FENCE_HOLDS}`;
+  return (await run("journalctl", [`_SYSTEMD_INVOCATION_ID=${id}`, match, "--lines=1", "--output=cat", "--quiet", "--no-pager"])).trim() ===
+    FENCE_HOLDS;
 }
 
 // telecast-web writes cache/ in the repo, and deno task runs in the repo, so the relative paths match.
@@ -199,15 +204,23 @@ export function lastRunAgeS(unit: string, text: string, nowMs: number): number |
   return ageS;
 }
 
-// Refresh runs every 5 min, so the status check often meets a run in progress, and the journal holds its last success.
-async function lastSuccessS(unit: string): Promise<number | null> {
-  const out = await new Deno.Command("journalctl", {
-    args: [`--unit=${unit}`, `MESSAGE_ID=${JOB_DONE_ID}`, "JOB_RESULT=done", "--lines=1", "--output=json", "--no-pager"],
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  }).output();
-  const stderr = new TextDecoder().decode(out.stderr);
-  if (!out.success) throw new Error(`Expected journalctl to exit 0 for ${unit}, received exit ${out.code}: ${stderr.slice(0, 200)}`);
-  return lastFinishAgeS(unit, new TextDecoder().decode(out.stdout), Date.now());
+// Refresh runs every 5 min for about 20 s. After a run that succeeded, systemctl names the last success in 10 ms. A run in progress, a
+// failed run, or a boot hides the success before it, and then the journal answers, in up to 600 ms with its files out of the page cache.
+async function lastRefreshS(): Promise<number | null> {
+  const unit = "telecast-refresh.service";
+  const show = await run("systemctl", ["show", unit, RUN_PROPS, "--timestamp=unix"]);
+  if (/^ActiveState=inactive$/m.test(show) && /^Result=success$/m.test(show) && /^ExecMainExitTimestamp=@\d+$/m.test(show)) {
+    return lastRunAgeS(unit, show, Date.now());
+  }
+  const journal = await run("journalctl", [
+    `--unit=${unit}`,
+    `MESSAGE_ID=${JOB_DONE_ID}`,
+    "JOB_RESULT=done",
+    "--lines=1",
+    "--output=json",
+    "--no-pager",
+  ]);
+  return lastFinishAgeS(unit, journal, Date.now());
 }
 
 // pc restarts telecast-web on each write to the HEAD reflog. A web process that started before that write runs old code.
@@ -264,7 +277,7 @@ export function backupAgeS(mtimeMs: number | null, nowMs: number): number | null
 }
 
 async function run(cmd: string, args: string[]): Promise<string> {
-  const out = await new Deno.Command(cmd, { args, signal: AbortSignal.timeout(TIMEOUT_MS) }).output();
+  const out = await new Deno.Command(cmd, { args, signal: AbortSignal.timeout(PROBE_MS) }).output();
   if (!out.success) {
     throw new Error(
       `Expected ${cmd} ${args.join(" ")} to exit 0, received exit ${out.code}: ${new TextDecoder().decode(out.stderr).slice(0, 200)}`,
@@ -273,19 +286,40 @@ async function run(cmd: string, args: string[]): Promise<string> {
   return new TextDecoder().decode(out.stdout);
 }
 
+const RUN_PROPS = "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp";
+
 async function lastRunS(unit: string): Promise<number | null> {
-  const props = "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp";
-  return lastRunAgeS(unit, await run("systemctl", ["show", unit, props, "--timestamp=unix"]), Date.now());
+  return lastRunAgeS(unit, await run("systemctl", ["show", unit, RUN_PROPS, "--timestamp=unix"]), Date.now());
+}
+
+// NOTE: ls-remote asks GitHub over HTTPS, in about 250 ms. Alternative: origin's ssh URL. Its handshake takes about 800 ms, which
+// leaves the status check no margin under 1 s. The repo is public, so HTTPS needs no key.
+export function httpsRemote(url: string): string {
+  const m = /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(url.trim());
+  if (!m) {
+    throw new Error(`Expected origin at git@github.com:<owner>/<repo>, received ${JSON.stringify(url.trim())}. Check the origin remote.`);
+  }
+  return `https://github.com/${m[1]}`;
 }
 
 async function deployProbe() {
-  const head = (await run("git", ["rev-parse", "HEAD"])).trim();
-  const reflog = (await run("git", ["rev-parse", "--git-path", "logs/HEAD"])).trim();
-  const reflogS = Math.floor(((await Deno.stat(reflog)).mtime?.getTime() ?? NaN) / 1000);
-  if (!(reflogS > 0)) throw new Error(`Expected a modification time on ${reflog}, received none. Check the file system.`);
-  const startS = parseStartS(await run("systemctl", ["show", "telecast-web", "--property=ExecMainStartTimestamp", "--timestamp=unix"]));
-  const origin = parseLsRemote(await run("git", ["ls-remote", "origin", "refs/heads/main"]));
-  return { head, origin, startS, reflogS };
+  const reflogS = async () => {
+    const reflog = (await run("git", ["rev-parse", "--git-path", "logs/HEAD"])).trim();
+    const s = Math.floor(((await Deno.stat(reflog)).mtime?.getTime() ?? NaN) / 1000);
+    if (!(s > 0)) throw new Error(`Expected a modification time on ${reflog}, received none. Check the file system.`);
+    return s;
+  };
+  const origin = async () => {
+    const url = httpsRemote(await run("git", ["remote", "get-url", "origin"]));
+    return parseLsRemote(await run("git", ["ls-remote", url, "refs/heads/main"]));
+  };
+  const [head, reflog, startS, main] = await Promise.all([
+    run("git", ["rev-parse", "HEAD"]),
+    reflogS(),
+    run("systemctl", ["show", "telecast-web", "--property=ExecMainStartTimestamp", "--timestamp=unix"]),
+    origin(),
+  ]);
+  return { head: head.trim(), origin: main, startS: parseStartS(startS), reflogS: reflog };
 }
 
 // The journal may hold many lines. Cap the read, and crash at the cap instead of counting a partial window.
@@ -336,24 +370,19 @@ export async function dbStats(url: string) {
     throw new Error("DATABASE_URL's password is not percent-encoded. Expected each % in it written as %25. Fix it in .env.");
   }
   const redact = (msg: string) => password ? msg.replaceAll(password, "***").replaceAll(decoded, "***") : msg;
-  const sql = db(url, { max: 1, idle_timeout: 5, connect_timeout: 30, connection: { statement_timeout: DB_TIMEOUT_MS - 30_000 } });
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The two counts scan every channel row, in about 100 ms. Postgres cancels the scan when status stops waiting for it.
+  const sql = db(url, { max: 1, idle_timeout: 5, connect_timeout: 1, connection: { statement_timeout: PROBE_MS } });
   try {
-    const [r] = await Promise.race([
-      sql<{ fresh_s: unknown; refreshed: unknown; failed: unknown; bytes: unknown }[]>`
-        select
-          extract(epoch from now() - max(last_success_at))::float8 as fresh_s,
-          count(*) filter (where greatest(last_success_at, last_error_at) > now() - interval '24 hours')::int as refreshed,
-          count(*) filter (
-            where last_error_at > now() - interval '24 hours' and last_error_at > coalesce(last_success_at, '-infinity')
-          )::int as failed,
-          pg_database_size(current_database())::float8 as bytes
-        from channel
-      `,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out after ${DB_TIMEOUT_MS} ms querying the channel table`)), DB_TIMEOUT_MS);
-      }),
-    ]);
+    const [r] = await sql<{ fresh_s: unknown; refreshed: unknown; failed: unknown; bytes: unknown }[]>`
+      select
+        extract(epoch from now() - max(last_success_at))::float8 as fresh_s,
+        count(*) filter (where greatest(last_success_at, last_error_at) > now() - interval '24 hours')::int as refreshed,
+        count(*) filter (
+          where last_error_at > now() - interval '24 hours' and last_error_at > coalesce(last_success_at, '-infinity')
+        )::int as failed,
+        pg_database_size(current_database())::float8 as bytes
+      from channel
+    `;
     const finite = (v: unknown, min: number) => typeof v === "number" && Number.isFinite(v) && v >= min;
     if (
       !r || !(r.fresh_s === null || finite(r.fresh_s, -SKEW_S)) || !finite(r.refreshed, 0) || !finite(r.failed, 0) ||
@@ -367,8 +396,7 @@ export async function dbStats(url: string) {
   } catch (e) {
     throw new Error(redact(e instanceof Error ? e.message : String(e)));
   } finally {
-    clearTimeout(timer);
-    await sql.end({ timeout: 5 });
+    await sql.end({ timeout: 1 });
   }
 }
 
@@ -380,18 +408,17 @@ if (import.meta.main) {
     );
   }
   const [search, stats, curate, fence, cache, refresh, deploy, busy, backup, memory] = await Promise.all([
-    measured(`fetching ${SEARCH_URL}`, TIMEOUT_MS, searchMs),
-    measured("querying the channel table", DB_TIMEOUT_MS, () => dbStats(url)),
-    measured("reading systemctl show telecast-curate.service", TIMEOUT_MS, () => lastRunS("telecast-curate.service")),
-    measured(`fetching ${FENCE_URL}`, FENCE_TIMEOUT_MS, fenceProbe),
-    measured("summing cache/", TIMEOUT_MS, () => cacheBytes(CACHE_DIRS)),
-    measured("reading the journal for telecast-refresh.service", TIMEOUT_MS, () => lastSuccessS("telecast-refresh.service")),
-    measured("comparing HEAD, origin/main, and telecast-web's start", TIMEOUT_MS, deployProbe),
-    measured("reading the telecast-web journal for the past hour", TIMEOUT_MS, async () => countBusy(await webJournal("-1h", "now"))),
-    measured("reading nightly.dump", TIMEOUT_MS, async () => backupAgeS(await backupMtimeMs(), Date.now())),
+    measured(`fetching ${SEARCH_URL}`, searchMs),
+    measured("querying the channel table", () => dbStats(url)),
+    measured("reading systemctl show telecast-curate.service", () => lastRunS("telecast-curate.service")),
+    measured("reading the fence line of telecast-web's start from the journal", fenceProbe),
+    measured("summing cache/", () => cacheBytes(CACHE_DIRS)),
+    measured("reading the last success of telecast-refresh.service", lastRefreshS),
+    measured("comparing HEAD, origin/main, and telecast-web's start", deployProbe),
+    measured("reading the telecast-web journal for the past hour", async () => countBusy(await webJournal("-1h", "now"))),
+    measured("reading nightly.dump", async () => backupAgeS(await backupMtimeMs(), Date.now())),
     measured(
       "reading telecast-web's memory",
-      TIMEOUT_MS,
       async () => parseMemory(await run("systemctl", ["show", "telecast-web", "--property=MemoryPeak,MemoryMax"])),
     ),
   ]);
@@ -401,7 +428,7 @@ if (import.meta.main) {
   if ("ok" in stats && stats.ok.freshS === null) console.log("db: no channel has a last_success_at");
   if ("ok" in stats && stats.ok.refreshed === 0) console.log("db: no channel was refreshed in the past 24h");
   if ("ok" in fence && !fence.ok) {
-    console.log(`fence: ${FENCE_URL} answered without a timeout, so the proxy may reach ${FENCE_TARGET}.`);
+    console.log(`fence: telecast-web logged no "${FENCE_HOLDS}" since its start. Run: journalctl -u telecast-web --grep=^fence:`);
   }
   if ("ok" in deploy) {
     const d = deploy.ok;
@@ -424,5 +451,6 @@ if (import.meta.main) {
   console.log(
     cs.map((c, i) => `${i ? "," : "{"} ${JSON.stringify(c.name)}: { "0": ${Math.floor(c.score * 100) / 100} }`).join("\n") + "\n}",
   );
-  if (cs.some((c) => c.score < 1)) Deno.exit(1);
+  // A probe that timed out may still hold a socket or a child process, so exit at once.
+  Deno.exit(cs.some((c) => c.score < 1) ? 1 : 0);
 }
