@@ -204,16 +204,14 @@ export function lastRunAgeS(unit: string, text: string, nowMs: number): number |
   return ageS;
 }
 
-// Refresh runs every 5 min for about 20 s. After a run that succeeded, systemctl names the last success in 10 ms. A run in progress, a
-// failed run, or a boot hides the success before it, and then the journal answers, in up to 600 ms with its files out of the page cache.
+// Refresh runs every 5 min, so the status check often meets a run in progress, and the journal holds its last success.
+// UNIT= with _PID=1 names systemd's own job lines. --unit= ORs in more fields, and with the journal out of the page cache that lookup
+// took 990 ms, against 350 ms.
 async function lastRefreshS(): Promise<number | null> {
   const unit = "telecast-refresh.service";
-  const show = await run("systemctl", ["show", unit, RUN_PROPS, "--timestamp=unix"]);
-  if (/^ActiveState=inactive$/m.test(show) && /^Result=success$/m.test(show) && /^ExecMainExitTimestamp=@\d+$/m.test(show)) {
-    return lastRunAgeS(unit, show, Date.now());
-  }
   const journal = await run("journalctl", [
-    `--unit=${unit}`,
+    `UNIT=${unit}`,
+    "_PID=1",
     `MESSAGE_ID=${JOB_DONE_ID}`,
     "JOB_RESULT=done",
     "--lines=1",
@@ -286,10 +284,9 @@ async function run(cmd: string, args: string[]): Promise<string> {
   return new TextDecoder().decode(out.stdout);
 }
 
-const RUN_PROPS = "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp";
-
 async function lastRunS(unit: string): Promise<number | null> {
-  return lastRunAgeS(unit, await run("systemctl", ["show", unit, RUN_PROPS, "--timestamp=unix"]), Date.now());
+  const props = "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp";
+  return lastRunAgeS(unit, await run("systemctl", ["show", unit, props, "--timestamp=unix"]), Date.now());
 }
 
 // NOTE: ls-remote asks GitHub over HTTPS, in about 250 ms. Alternative: origin's ssh URL. Its handshake takes about 800 ms, which

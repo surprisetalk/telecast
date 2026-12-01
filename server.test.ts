@@ -71,7 +71,8 @@ Deno.test("server: serves the app, app routes, and a resized thumb, with no data
 
     const search = await fetch(`${base}/search?q=rust`);
     assertEquals(search.status, 500);
-    assertStringIncludes(await search.text(), "Search failed");
+    // NO_DB names a socket that no host has, so the suite never logs in to pc's live cluster.
+    assertStringIncludes(await search.text(), "Search failed: connect ENOENT /run/postgresql/.s.PGSQL.1");
     const feeds = await fetch(`${base}/feeds.json`);
     assertEquals([feeds.status, await feeds.text()], [
       500,

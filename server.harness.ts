@@ -1,9 +1,15 @@
 // Boots server.ts with the flags of `deno task serve`, for server.test.ts and functions/_shared/budget.test.ts.
 export const ROOT = import.meta.dirname!;
 const START_TIMEOUT_MS = 20_000;
-// pc's socket form. /run/postgresql/.s.PGSQL.5432 is missing here, so /search reaches postgres.js, which fails without a
-// database, and Deno's permissions for the socket path get checked as on pc.
-export const NO_DB = { DATABASE_URL: "postgres:///telecast", PGHOST: "/run/postgresql", PGUSER: "telecast", PGPASSWORD: "x" };
+// pc's socket form, so Deno's permissions for the socket path get checked as on pc. Port 1 names /run/postgresql/.s.PGSQL.1, which no
+// host has, so /search reaches postgres.js, which fails without a database. pc's live cluster listens on .s.PGSQL.5432.
+export const NO_DB = {
+  DATABASE_URL: "postgres:///telecast",
+  PGHOST: "/run/postgresql",
+  PGPORT: "1",
+  PGUSER: "telecast",
+  PGPASSWORD: "x",
+};
 
 // Starts the server with the flags of `deno task serve`, minus .env and on a free port, so the suite checks its permissions.
 export function serve(env: Record<string, string>) {

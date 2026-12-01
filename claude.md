@@ -27,11 +27,11 @@ release above its prereleases. `elm@0.19.1` gets its binary from a postinstall s
 
 ### Checks
 
-`.githooks/pre-commit` runs offline on committed files: fmt, lint, the type check, Elm, and Go run beside the deno tests, which set
-its wall time. It gives each `.env` key a dead value and fails on a `.env` key it does not list, so no test reaches pc's live
-database. Tests get a database from pgtemp. Check that the hook stays offline with `unshare -rn sh -c 'ip link set lo up &&
-.githooks/pre-commit'`. `deno task status` checks production in under 1 s: each probe gets 800 ms, and a slow check reads a result
-that an event stores, like the fence line under Production.
+`.githooks/pre-commit` runs offline on committed files: fmt, lint, the type check, Elm, and Go run beside the deno tests, which set its wall
+time. It gives each `.env` key a dead value and fails on a `.env` key it does not list, so no test reaches pc's live database. Tests get a
+database from pgtemp, and `NO_DB` in `server.harness.ts` names a socket that no host has. Check that the hook stays offline with
+`unshare -rn sh -c 'ip link set lo up && .githooks/pre-commit'`. `deno task status` checks production in under 1 s: each probe gets 800 ms,
+and a slow check reads a result that an event stores, like the fence line under Production.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ Telecasts is a podcast/video feed aggregator with:
 | `/search`               | `functions/search.ts`               | Full-text search via PostgreSQL `to_tsquery` |
 | `/proxy/rss/[[path]]`   | `functions/proxy/rss/[[path]].ts`   | RSS/Atom/RDF fetch, parse, cache             |
 | `/proxy/thumb/[[path]]` | `functions/proxy/thumb/[[path]].ts` | Image proxy: sharp resize to 256 px webp     |
-| `/episodes/[[path]]`    | `server.ts`                         | The feed's episodes as JSON, for the TUI      |
+| `/episodes/[[path]]`    | `server.ts`                         | The feed's episodes as JSON, for the TUI     |
 
 ### Feed Formats
 
@@ -71,11 +71,11 @@ the handler: only http and https, 50 MB per feed, 20 MB and 25 megapixels per im
 
 The home server pc runs `deno task serve` as the systemd unit `telecast-web` (config: `surprisetalk/pc`, `/etc/nixos/flake.nix`).
 cloudflared serves `telecast.company` and `telecast.horse` from the unit's unix socket. systemd drops the unit's packets to loopback, LAN,
-and tailnet, because the proxies fetch any URL. At each start the server fetches pc's loopback and logs `fence: holds` when the fetch
-times out; `deno task status` reads that line from the journal of the running unit and fails without it. A pull of this repo
-on pc rebuilds `public/elm.js` and restarts the unit. On SIGTERM the server waits `STOP_GRACE_S` (server.ts) for open responses, then exits
-and cuts the rest, because Deno cannot end a response to a client that stops reading. Cloudflare replaces an origin's 502 or 504 with its
-own page, so a handler answers a failure with 500, or with 503 when it is busy.
+and tailnet, because the proxies fetch any URL. At each start the server fetches pc's loopback and logs `fence: holds` when the fetch times
+out; `deno task status` reads that line from the journal of the running unit and fails without it. A pull of this repo on pc rebuilds
+`public/elm.js` and restarts the unit. On SIGTERM the server waits `STOP_GRACE_S` (server.ts) for open responses, then exits and cuts the
+rest, because Deno cannot end a response to a client that stops reading. Cloudflare replaces an origin's 502 or 504 with its own page, so a
+handler answers a failure with 500, or with 503 when it is busy.
 
 ### Search
 
