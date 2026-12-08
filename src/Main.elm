@@ -1020,10 +1020,10 @@ view model =
                                     []
                             ]
                 , div [ class "cols header-actions" ]
-                    [ a [ href "/?tag=saved", class "header-action" ] [ text "My Channels" ]
+                    [ a [ href "/?tag=saved" ] [ text "My Channels" ]
                     , model.search
-                        |> Maybe.map (\_ -> a [ href "/", class "header-action" ] [ text "Close" ])
-                        |> Maybe.withDefault (a [ href "/?q=", class "header-action" ] [ text "Search" ])
+                        |> Maybe.map (\_ -> a [ href "/" ] [ text "Close" ])
+                        |> Maybe.withDefault (a [ href "/?q=" ] [ text "Search" ])
                     ]
                 ]
             , case ( model.remix, findSelectedEpisode model.episode model.channel model.library ) of
@@ -1033,7 +1033,7 @@ view model =
                 ( Nothing, Just ( episode, maybeChannel ) ) ->
                     div [ class "rows", id "player-section" ]
                         [ if model.playerError == Just episode.id then
-                            div [ class "player-error" ]
+                            div [ class "cols player-error" ]
                                 [ text "Couldn't play this file."
                                 , div [ class "cols" ]
                                     [ button [ onClick PlayerRetrying ] [ text "retry" ]
@@ -1584,11 +1584,11 @@ documentTitle model =
 
 viewError : Maybe msg -> String -> Html msg
 viewError retryMsg err =
-    div [ class "error" ]
+    div [ class "cols error" ]
         (text err
             :: (case retryMsg of
                     Just msg ->
-                        [ button [ class "error-retry", onClick msg ] [ text "retry" ] ]
+                        [ button [ onClick msg ] [ text "retry" ] ]
 
                     Nothing ->
                         []

@@ -166,7 +166,7 @@ header a {
   line-height: 44px;
 }
 
-a.header-action {
+.header-actions a {
   padding: 0 0.5rem;
 }
 
@@ -219,11 +219,8 @@ audio#player {
 }
 
 .player-error {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
   padding: 2rem 3rem;
 }
 
@@ -336,6 +333,7 @@ a.tag:hover {
 
 .thumb.logo {
   object-fit: contain;
+  background: #000;
 }
 
 /* The script in the page sets data-thumb on a thumb that failed: "waiting" for its one retry, then "error". The placeholder shows through. */
@@ -531,12 +529,9 @@ button.card-action {
 }
 
 .error {
+  flex-wrap: wrap;
   padding: 1.5rem;
   border: 1px solid #fff;
-}
-
-.error-retry {
-  margin-left: 1rem;
 }
 
 /* Remix: filterName in the Elm app gives each filter-<name> class. */
