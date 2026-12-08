@@ -3,8 +3,6 @@
    warm near-black · editorial serif · signal amber · dark + light
    ========================================================================== */
 
-@import url("https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap");
-
 /* --------------------------------------------------------------------------
    Tokens
    -------------------------------------------------------------------------- */
@@ -146,8 +144,7 @@ body {
 
 h1,
 h2,
-h3,
-h4 {
+h3 {
   font-family: var(--font-display);
   font-weight: 500;
   line-height: 1.12;
@@ -225,14 +222,6 @@ img {
   padding: var(--s-6) var(--s-6) var(--s-8);
 }
 
-#search > h1,
-#my-feed h1,
-#channel h1,
-#history h1 {
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
 /* --------------------------------------------------------------------------
    Header — broadcast bar
    -------------------------------------------------------------------------- */
@@ -281,7 +270,6 @@ header span {
   color: var(--ink-3);
 }
 
-header button.back,
 header a.back {
   font-family: var(--font-mono);
   font-size: var(--t-sm);
@@ -582,11 +570,6 @@ a.tag:hover {
   background-size: 22%;
 }
 
-.thumb-placeholder {
-  position: relative;
-  z-index: 0 !important;
-}
-
 /* index.html sets data-thumb on a thumb that failed: "waiting" for its one retry, then "error". The placeholder shows through. */
 img[data-thumb] {
   visibility: hidden;
@@ -762,6 +745,7 @@ img[data-thumb] {
 .channel-header-info h1 {
   font-size: var(--t-2xl);
   font-weight: 600;
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -1113,7 +1097,6 @@ img[data-thumb] {
 
 .remix-overlay p {
   display: inline-block;
-  margin: 0;
   padding: var(--s-2) var(--s-4);
   background: rgba(0, 0, 0, 0.7);
   color: #fff;

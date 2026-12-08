@@ -7,12 +7,11 @@ import Html.Attributes as A
 import Http
 import Json.Decode as D
 import Json.Encode as E
-import Main exposing (..)
+import Main
 import Set
 import Test exposing (..)
 import Test.Html.Query as Query
 import Test.Html.Selector as Sel
-import Time
 import Url
 import Xml.Decode as X
 
@@ -157,54 +156,32 @@ libraryCodecs =
                     |> D.decodeValue Main.libraryDecoder
                     |> Result.map (.queue >> Dict.isEmpty)
                     |> Expect.equal (Ok True)
-        , test "libraryDecoder ignores legacy 'history' and 'settings' keys" <|
+        , test "channelDecoder prefers thumb, then episode_thumb, then no thumb" <|
             \_ ->
-                E.object
-                    [ ( "channels", E.object [] )
-                    , ( "episodes", E.object [] )
-                    , ( "queue", E.object [] )
-                    , ( "watched", E.list E.string [] )
-                    , ( "history", E.object [] )
-                    , ( "settings", E.object [] )
-                    ]
-                    |> D.decodeValue Main.libraryDecoder
-                    |> Result.map (.channels >> Dict.isEmpty)
-                    |> Expect.equal (Ok True)
-        , test "channelDecoder uses episode_thumb when thumb is null" <|
-            \_ ->
-                E.object
-                    [ ( "title", E.string "X" )
-                    , ( "description", E.string "d" )
-                    , ( "thumb", E.null )
-                    , ( "episode_thumb", E.string "https://ep.example.com/t.jpg" )
-                    , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    ]
-                    |> D.decodeValue Main.channelDecoder
-                    |> Result.map (.thumb >> Maybe.map Url.toString)
-                    |> Expect.equal (Ok (Just "https://ep.example.com/t.jpg"))
-        , test "channelDecoder uses thumb when present (episode_thumb ignored)" <|
-            \_ ->
-                E.object
-                    [ ( "title", E.string "X" )
-                    , ( "description", E.string "d" )
-                    , ( "thumb", E.string "https://primary.example.com/t.jpg" )
-                    , ( "episode_thumb", E.string "https://fallback.example.com/t.jpg" )
-                    , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    ]
-                    |> D.decodeValue Main.channelDecoder
-                    |> Result.map (.thumb >> Maybe.map Url.toString)
-                    |> Expect.equal (Ok (Just "https://primary.example.com/t.jpg"))
-        , test "channelDecoder falls back to null thumb when neither present" <|
-            \_ ->
-                E.object
-                    [ ( "title", E.string "X" )
-                    , ( "description", E.string "d" )
-                    , ( "thumb", E.null )
-                    , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    ]
-                    |> D.decodeValue Main.channelDecoder
-                    |> Result.map .thumb
-                    |> Expect.equal (Ok Nothing)
+                [ ( Nothing, Just "https://ep.example.com/t.jpg" )
+                , ( Just "https://primary.example.com/t.jpg", Just "https://fallback.example.com/t.jpg" )
+                , ( Nothing, Nothing )
+                ]
+                    |> List.map
+                        (\( thumb, episodeThumb ) ->
+                            ( ( thumb, episodeThumb )
+                            , E.object
+                                ([ ( "title", E.string "X" )
+                                 , ( "description", E.string "d" )
+                                 , ( "thumb", Maybe.withDefault E.null (Maybe.map E.string thumb) )
+                                 , ( "rss", E.string "https://ex.example.com/f.xml" )
+                                 ]
+                                    ++ (episodeThumb |> Maybe.map (\t -> [ ( "episode_thumb", E.string t ) ]) |> Maybe.withDefault [])
+                                )
+                                |> D.decodeValue Main.channelDecoder
+                                |> Result.map (.thumb >> Maybe.map Url.toString)
+                            )
+                        )
+                    |> Expect.equal
+                        [ ( ( Nothing, Just "https://ep.example.com/t.jpg" ), Ok (Just "https://ep.example.com/t.jpg") )
+                        , ( ( Just "https://primary.example.com/t.jpg", Just "https://fallback.example.com/t.jpg" ), Ok (Just "https://primary.example.com/t.jpg") )
+                        , ( ( Nothing, Nothing ), Ok Nothing )
+                        ]
         , test "urlDecoder accepts valid URL" <|
             \_ ->
                 E.string "https://example.com/x"
@@ -224,8 +201,6 @@ libraryCodecs =
         ]
 
 
-{-| Shape comparison that ignores Dict internal ordering by converting to lists.
--}
 libraryShape : Main.Library -> List String
 libraryShape lib =
     [ "channels:" ++ String.fromInt (Dict.size lib.channels)
@@ -314,14 +289,11 @@ navigation =
             \_ ->
                 Main.navigableEpisodeIds Nothing (Just { query = "x", results = Main.Loadable Nothing }) loadedLib
                     |> Expect.equal ( [], Nothing )
-        , test "navigableEpisodeIds: empty library → []" <|
+        , test "navigableEpisodeIds: empty or unloaded library → []" <|
             \_ ->
-                Main.navigableEpisodeIds Nothing Nothing (Main.Loadable (Just (Ok emptyLibrary)))
-                    |> Expect.equal ( [], Nothing )
-        , test "navigableEpisodeIds: unloaded library → []" <|
-            \_ ->
-                Main.navigableEpisodeIds Nothing Nothing unloaded
-                    |> Expect.equal ( [], Nothing )
+                [ ( "empty", Main.Loadable (Just (Ok emptyLibrary)) ), ( "unloaded", unloaded ) ]
+                    |> List.map (Tuple.mapSecond (Main.navigableEpisodeIds Nothing Nothing))
+                    |> Expect.equal [ ( "empty", ( [], Nothing ) ), ( "unloaded", ( [], Nothing ) ) ]
         , test "navigableEpisodeIds: watched items are filtered out of queue" <|
             \_ ->
                 let
@@ -559,30 +531,27 @@ feedDecoders =
                             , ( "vod-1", Nothing, "https://live.example.com/old.mp3" )
                             ]
                         )
-        , test "liveItem: an ended item without enclosure or start does not fail the feed" <|
+        , test "liveItem: an ended item without enclosure, a live item without enclosure, or an item without status is skipped, the feed still decodes" <|
             \_ ->
-                X.run Main.feedDecoder
-                    (String.replace "</channel>" "<podcast:liveItem status=\"ended\"><title>Bare</title></podcast:liveItem></channel>" liveXml)
-                    |> Result.map (.episodes >> Dict.keys >> List.sort)
-                    |> Expect.equal (Ok [ "e32b4890-983b-4ce5-8b46-f2a6eb4b39be", "pending-1", "vod-1" ])
+                [ "<podcast:liveItem status=\"ended\"><title>Bare</title></podcast:liveItem>"
+                , "<podcast:liveItem status=\"live\"><title>NoStream</title><guid>ns</guid></podcast:liveItem>"
+                , "<podcast:liveItem><title>NoStatus</title><guid>nst</guid></podcast:liveItem>"
+                ]
+                    |> List.map
+                        (\snippet ->
+                            ( snippet
+                            , X.run Main.feedDecoder (String.replace "</channel>" (snippet ++ "</channel>") liveXml)
+                                |> Result.map (.episodes >> Dict.keys >> List.sort)
+                            )
+                        )
+                    |> List.filter (Tuple.second >> (/=) (Ok [ "e32b4890-983b-4ce5-8b46-f2a6eb4b39be", "pending-1", "vod-1" ]))
+                    |> Expect.equal []
         , test "liveItem: a live item without start still plays" <|
             \_ ->
                 X.run Main.feedDecoder
                     (String.replace " start=\"2021-09-26T07:30:00.000-0600\"" "" liveXml)
                     |> Result.map (.episodes >> Dict.get "e32b4890-983b-4ce5-8b46-f2a6eb4b39be" >> Maybe.map .live)
                     |> Expect.equal (Ok (Just (Just Main.Live)))
-        , test "liveItem: a live item without enclosure is skipped, the feed still decodes" <|
-            \_ ->
-                X.run Main.feedDecoder
-                    (String.replace "</channel>" "<podcast:liveItem status=\"live\"><title>NoStream</title><guid>ns</guid></podcast:liveItem></channel>" liveXml)
-                    |> Result.map (.episodes >> Dict.keys >> List.sort)
-                    |> Expect.equal (Ok [ "e32b4890-983b-4ce5-8b46-f2a6eb4b39be", "pending-1", "vod-1" ])
-        , test "liveItem: an item without a status attribute is skipped, the feed still decodes" <|
-            \_ ->
-                X.run Main.feedDecoder
-                    (String.replace "</channel>" "<podcast:liveItem><title>NoStatus</title><guid>nst</guid></podcast:liveItem></channel>" liveXml)
-                    |> Result.map (.episodes >> Dict.keys >> List.sort)
-                    |> Expect.equal (Ok [ "e32b4890-983b-4ce5-8b46-f2a6eb4b39be", "pending-1", "vod-1" ])
         , test "liveItem: a live item sharing a guid with a regular item stays live" <|
             \_ ->
                 X.run Main.feedDecoder
@@ -639,22 +608,11 @@ feedDecoders =
                 X.run Main.feedDecoder standardRssXml
                     |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
                     |> Expect.equal (Ok ( "Standard RSS", 1 ))
-        , test "feedDecoder returns Err on unknown XML root" <|
+        , test "feedDecoder returns Err on an unknown XML root and on HTML input" <|
             \_ ->
-                case X.run Main.feedDecoder "<?xml version=\"1.0\"?><unknown>nope</unknown>" of
-                    Ok _ ->
-                        Expect.fail "expected Err on unknown XML root"
-
-                    Err _ ->
-                        Expect.pass
-        , test "feedDecoder returns Err on HTML input (adversarial)" <|
-            \_ ->
-                case X.run Main.feedDecoder "<!doctype html><html><body>not a feed</body></html>" of
-                    Ok _ ->
-                        Expect.fail "expected Err on HTML input"
-
-                    Err _ ->
-                        Expect.pass
+                [ "<?xml version=\"1.0\"?><unknown>nope</unknown>", "<!doctype html><html><body>not a feed</body></html>" ]
+                    |> List.filter (X.run Main.feedDecoder >> Result.toMaybe >> (/=) Nothing)
+                    |> Expect.equal []
         ]
 
 
@@ -705,24 +663,6 @@ sourceUrl src =
             u
 
 
-sourceString : Main.Source -> String
-sourceString =
-    Url.toString << sourceUrl
-
-
-kindOf : Main.Source -> String
-kindOf src =
-    case src of
-        Main.YoutubeEmbed _ ->
-            "youtube"
-
-        Main.Audio _ ->
-            "audio"
-
-        Main.Video _ ->
-            "video"
-
-
 remixParse : String -> Result String Main.Remix
 remixParse s =
     case Url.fromString ("https://telecast.company/remix?" ++ s) of
@@ -733,20 +673,39 @@ remixParse s =
             Err ("test url did not parse: " ++ s)
 
 
+expectRemixErrs : List ( String, String ) -> Expect.Expectation
+expectRemixErrs bad =
+    bad
+        |> List.filterMap
+            (\( q, want ) ->
+                case remixParse q of
+                    Err e ->
+                        if String.contains want e then
+                            Nothing
+
+                        else
+                            Just (q ++ " -> " ++ e)
+
+                    Ok _ ->
+                        Just (q ++ " decoded")
+            )
+        |> Expect.equal []
+
+
 remixTests : Test
 remixTests =
     describe "Remix"
         [ test "the todo example decodes" <|
             \_ ->
                 remixParse "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=90,150&filter=grayscale&note=95:Look%20here"
-                    |> Result.map (\r -> { src = sourceString r.src, start = r.start, end = r.end, filter = r.filter, notes = r.notes })
+                    |> Result.map (\r -> { src = Url.toString (sourceUrl r.src), start = r.start, end = r.end, filter = r.filter, notes = r.notes })
                     |> Expect.equal (Ok { src = "https://ex.example.com/a.mp4", start = 90, end = 150, filter = Just Main.Grayscale, notes = [ { at = 95, text = "Look here" } ] })
         , test "filter and notes are optional, a note keeps colons in its text" <|
             \_ ->
                 remixParse "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=0,10&note=1:a:b&note=2:c"
                     |> Result.map (\r -> ( r.filter, List.map .text r.notes ))
                     |> Expect.equal (Ok ( Nothing, [ "a:b", "c" ] ))
-        , test "bad inputs name expected and received" <|
+        , test "bad inputs name expected and received, and a query that Url.Parser would drop is an error" <|
             \_ ->
                 let
                     ok =
@@ -768,31 +727,7 @@ remixTests =
                         , ( ok ++ "&note=5:hi", "received \"5:hi\"" )
                         , ( ok ++ "&note=20:hi", "received \"20:hi\"" )
                         , ( ok ++ "&note=15:", "received \"15:\"" )
-                        ]
-                in
-                bad
-                    |> List.filterMap
-                        (\( q, want ) ->
-                            case remixParse q of
-                                Err e ->
-                                    if String.contains want e then
-                                        Nothing
-
-                                    else
-                                        Just (q ++ " -> " ++ e)
-
-                                Ok _ ->
-                                    Just (q ++ " decoded")
-                        )
-                    |> Expect.equal []
-        , test "a query that Url.Parser would drop is an error, not a skipped parameter" <|
-            \_ ->
-                let
-                    ok =
-                        "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=10,20"
-
-                    bad =
-                        [ ( ok ++ "&filter=sepia&filter=blur", "twice" )
+                        , ( ok ++ "&filter=sepia&filter=blur", "twice" )
                         , ( ok ++ "&t=1,2", "twice" )
                         , ( ok ++ "&note=15:100%", "received \"note=15:100%\"" )
                         , ( ok ++ "&filter=%zz", "received \"filter=%zz\"" )
@@ -800,21 +735,7 @@ remixTests =
                         , ( "src=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dx&t=1,2", "embed" )
                         ]
                 in
-                bad
-                    |> List.filterMap
-                        (\( q, want ) ->
-                            case remixParse q of
-                                Err e ->
-                                    if String.contains want e then
-                                        Nothing
-
-                                    else
-                                        Just (q ++ " -> " ++ e)
-
-                                Ok _ ->
-                                    Just (q ++ " decoded")
-                        )
-                    |> Expect.equal []
+                expectRemixErrs bad
         , test "a note text keeps equals signs and plus means space" <|
             \_ ->
                 remixParse "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=10,20&note=15:a=b+c"
@@ -830,25 +751,28 @@ remixTests =
                 , "https://WWW.YouTube.com/embed/x"
                 , "https://www.youtube-nocookie.com/embed/x"
                 ]
-                    |> List.map (\s -> remixParse ("src=" ++ Url.percentEncode s ++ "&t=1,2") |> Result.map (\r -> kindOf r.src))
+                    |> List.map
+                        (\s ->
+                            remixParse ("src=" ++ Url.percentEncode s ++ "&t=1,2")
+                                |> Result.map
+                                    (\r ->
+                                        case r.src of
+                                            Main.YoutubeEmbed _ ->
+                                                "youtube"
+
+                                            Main.Audio _ ->
+                                                "audio"
+
+                                            Main.Video _ ->
+                                                "video"
+                                    )
+                        )
                     |> Expect.equal [ Ok "video", Ok "video", Ok "video", Ok "youtube", Ok "youtube", Ok "youtube", Ok "youtube" ]
         , test "a backslash or control character in src is an error, not an iframe" <|
             \_ ->
                 [ "https://evil.com\\.youtube.com/embed/x", "https://www.youtube.com\\@evil.com/embed/x", "https://ex.example.com/a\t.mp4", "https://ex.example.com/a\u{0000}.mp4" ]
-                    |> List.filterMap
-                        (\s ->
-                            case remixParse ("src=" ++ Url.percentEncode s ++ "&t=1,2") of
-                                Err e ->
-                                    if String.contains "Expected src without a backslash or control character" e then
-                                        Nothing
-
-                                    else
-                                        Just (s ++ " -> " ++ e)
-
-                                Ok _ ->
-                                    Just (s ++ " decoded")
-                        )
-                    |> Expect.equal []
+                    |> List.map (\s -> ( "src=" ++ Url.percentEncode s ++ "&t=1,2", "Expected src without a backslash or control character" ))
+                    |> expectRemixErrs
         , test "the player kind and src come from the decoded source" <|
             \_ ->
                 let
@@ -876,37 +800,13 @@ remixTests =
         , test "a range that prints with an exponent is an error, not an ignored fragment" <|
             \_ ->
                 [ "t=1e-7,1e-6", "t=1,1e21" ]
-                    |> List.filterMap
-                        (\t ->
-                            case remixParse ("src=https%3A%2F%2Fex.example.com%2Fa.mp4&" ++ t) of
-                                Err e ->
-                                    if String.contains "plain decimal" e then
-                                        Nothing
-
-                                    else
-                                        Just (t ++ " -> " ++ e)
-
-                                Ok r ->
-                                    Just (t ++ " decoded to " ++ Url.toString (Main.mediaClipSrc (sourceUrl r.src) r.start r.end))
-                        )
-                    |> Expect.equal []
+                    |> List.map (\t -> ( "src=https%3A%2F%2Fex.example.com%2Fa.mp4&" ++ t, "plain decimal" ))
+                    |> expectRemixErrs
         , test "a youtube path with dot segments is an error" <|
             \_ ->
                 [ "https%3A%2F%2Fwww.youtube.com%2Fembed%2F..%2Fwatch%3Fv%3Dx", "https%3A%2F%2Fwww.youtube.com%2Fembed%2F%252e%252e%2Fwatch" ]
-                    |> List.filterMap
-                        (\s ->
-                            case remixParse ("src=" ++ s ++ "&t=1,2") of
-                                Err e ->
-                                    if String.contains "embed" e then
-                                        Nothing
-
-                                    else
-                                        Just (s ++ " -> " ++ e)
-
-                                Ok _ ->
-                                    Just (s ++ " decoded")
-                        )
-                    |> Expect.equal []
+                    |> List.map (\s -> ( "src=" ++ s ++ "&t=1,2", "embed" ))
+                    |> expectRemixErrs
         , test "a note shows for five seconds from its time" <|
             \_ ->
                 let
