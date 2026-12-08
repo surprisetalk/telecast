@@ -79,3 +79,9 @@ by `functions/_shared/rss.ts`.
 ```bash
 cd tui && go run .
 ```
+
+## TODO
+
+- TODO: You see the app icon in white on black, like the favicon, when you install the app.
+  1. Redraw `public/icon-192.png`, `public/icon-512.png`, and `public/apple-touch-icon.png`: they still carry the old amber on warm black.
+  2. Keep each size, because `server.test.ts` checks the sizes that `manifest.json` declares.

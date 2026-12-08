@@ -18,30 +18,27 @@ topic tags) and discovery (search, seeded channels) feed the browse experience.
 
 ## Brand Personality
 
-Broadcast Editorial. Three words: **editorial, warm, on-air**. It should feel like a late-night public-broadcast control room — an editor's
-pick, not an algorithm's feed. Serif display type (Lora) for authored warmth, mono labels (JetBrains Mono) for the broadcast/technical
-register, and a single **signal amber** accent that means "live / selected / on air". Confident and quiet; the content is the star, the
-chrome recedes.
+Quiet, plain, sure. The content is the design. The chrome is black and white, and it recedes. Hierarchy comes from type size, weight, and
+space.
 
 ## Anti-references
 
-- Generic dark SaaS dashboards (flat gray, blue accent, card-grid sameness).
-- YouTube/Spotify's dense, algorithmic, engagement-maximizing surfaces.
-- The monochrome-gray look this UI regressed into (accent flattened to `#ccc`).
-- 2023 AI tells: uppercase tracked eyebrows over every section, gradient text, glassmorphism as default, side-stripe accent borders.
+- Color accents. A color that means "live" or "selected" adds a second visual language. Inversion does that job.
+- Ornament: rounded corners, shadows, blur, gradients, hover lift, glyph prefixes, pulsing labels.
+- Uppercase tracked labels, italic placeholders, and mono text for decoration.
+- YouTube and Spotify: dense, algorithmic surfaces that maximize engagement.
 
 ## Design Principles
 
-- **Amber means live.** Reserve the accent for the on-air / selected / primary-action moments. Everywhere else, let warm near-neutral
-  surfaces and type carry the design.
-- **Content is the broadcast.** Thumbnails, titles, and the player lead; chrome is quiet.
-- **Editorial hierarchy.** Serif display + mono labels + sans body, used consistently — hierarchy from type and space, not from boxes and
-  lines.
-- **Legible in the dark, legible in the light.** Both themes are first-class; contrast is verified, never "elegant gray on gray".
-- **Calm motion.** Motion signals state (on-air pulse, hover lift, load); no decorative choreography.
+- **Two inks.** White (#fff) for primary text. Gray (#999) for secondary text. Lines are #333, and only where whitespace cannot separate.
+- **Inversion means state.** A selected, active, or primary control has a white fill and black text. Nothing else uses a fill.
+- **Type makes the hierarchy.** One system sans. Headings are bold and tight. Body text is regular. Size steps: 0.8125rem, 1rem, 1.25rem,
+  2rem, 3rem. Times and dates use tabular numbers.
+- **Space separates.** The space between sections is larger than the space within a section.
+- **Content leads.** A card is a thumbnail, then text. It has no border and no background. Hover underlines the title.
+- **No network fonts.** The page loads no font from a third party.
 
 ## Accessibility & Inclusion
 
-Body text ≥ 4.5:1 contrast in both themes; large text ≥ 3:1. Respect `prefers-reduced-motion` (the on-air pulse, spinners, and hover
-transitions all have reduced-motion fallbacks). Respect `prefers-color-scheme` for light/dark. Keyboard focus is always visible (amber focus
-ring).
+Primary text on black is 21:1. Secondary text (#999) on black is 7.4:1. Each button and input has a 44px tap target. Keyboard focus shows a
+2px white outline. Under `prefers-reduced-motion`, the spinner and the thumb retry pulse stop.

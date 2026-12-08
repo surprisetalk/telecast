@@ -988,7 +988,6 @@ view model =
                                                  else
                                                     "/?q=" ++ Url.percentEncode query
                                                 )
-                                            , class "back"
                                             ]
                                             [ text label ]
                                         ]
@@ -1021,10 +1020,10 @@ view model =
                                     []
                             ]
                 , div [ class "cols header-actions" ]
-                    [ a [ href "/?tag=saved", class "header-action" ] [ text "MY CHANNELS" ]
+                    [ a [ href "/?tag=saved", class "header-action" ] [ text "My Channels" ]
                     , model.search
                         |> Maybe.map (\_ -> a [ href "/", class "header-action" ] [ text "✕" ])
-                        |> Maybe.withDefault (a [ href "/?q=", class "header-action" ] [ text "SEARCH" ])
+                        |> Maybe.withDefault (a [ href "/?q=", class "header-action" ] [ text "Search" ])
                     ]
                 ]
             , case ( model.remix, findSelectedEpisode model.episode model.channel model.library ) of
@@ -1035,10 +1034,10 @@ view model =
                     div [ class "rows", id "player-section" ]
                         [ if model.playerError == Just episode.id then
                             div [ class "player-error" ]
-                                [ div [ class "player-error-msg" ] [ text "Couldn't play this file." ]
-                                , div [ class "player-error-actions" ]
+                                [ div [] [ text "Couldn't play this file." ]
+                                , div [ class "cols" ]
                                     [ button [ class "error-retry", onClick PlayerRetrying ] [ text "retry" ]
-                                    , a [ href (Url.toString episode.src), A.target "_blank", A.rel "noopener", class "player-error-link" ]
+                                    , a [ href (Url.toString episode.src), A.target "_blank", A.rel "noopener" ]
                                         [ text "open source" ]
                                     ]
                                 ]
@@ -1077,12 +1076,12 @@ view model =
                             [ h2 [] [ viewLive episode.live, text episode.title ]
                             , case maybeChannel of
                                 Just channel ->
-                                    a [ href ("/" ++ Url.percentEncode (Url.toString channel.rss)), class "channel-link" ]
+                                    a [ href ("/" ++ Url.percentEncode (Url.toString channel.rss)) ]
                                         [ text channel.title ]
 
                                 Nothing ->
                                     text ""
-                            , a [ href (clipHref episode.src model.position), class "channel-link" ] [ text "clip" ]
+                            , a [ href (clipHref episode.src model.position) ] [ text "clip" ]
                             ]
                         ]
 
@@ -1136,7 +1135,7 @@ viewBody model =
                                 ]
 
                         else
-                            div [ class "autogrid", id "results" ]
+                            div [ class "autogrid" ]
                                 (List.map (viewChannelCard (Result.toMaybe model.library)) channels)
                 ]
 
@@ -1146,8 +1145,8 @@ viewBody model =
                     Loadable (Just (Ok feed)) ->
                         [ div [ class "rows channel-header" ]
                             [ div [ class "cols" ]
-                                [ div [ class "channel-thumb-wrapper" ]
-                                    [ viewThumbInner "channel-thumb" (channelThumbWithFallback feed.channel.thumb feed.episodes) ]
+                                [ div [ class "thumb-wrapper" ]
+                                    [ viewThumbInner (channelThumbWithFallback feed.channel.thumb feed.episodes) ]
                                 , div [ class "rows channel-header-info" ]
                                     [ h1 [] [ text feed.channel.title ]
                                     , div [ class "channel-header-meta" ]
@@ -1156,7 +1155,7 @@ viewBody model =
                                             , channelEpisodeCount feed.channel.episodeCount feed.episodes
                                                 |> Maybe.map (\c -> span [] [ text (String.fromInt c ++ " episodes") ])
                                             ]
-                                            |> List.intersperse (span [ class "meta-sep" ] [ text " · " ])
+                                            |> List.intersperse (span [] [ text " · " ])
                                         )
                                     ]
                                 , case model.library of
@@ -1168,7 +1167,7 @@ viewBody model =
 
                                         else
                                             button
-                                                [ onClick (ChannelSubscribing feed.channel) ]
+                                                [ class "primary", onClick (ChannelSubscribing feed.channel) ]
                                                 [ text "subscribe" ]
 
                                     _ ->
@@ -1177,8 +1176,8 @@ viewBody model =
                             , p [] [ text feed.channel.description ]
                             , case feed.channel.categories of
                                 Just cats ->
-                                    div [ class "channel-categories" ]
-                                        (List.map (\cat -> span [ class "tag tag--solid" ] [ text cat ]) cats)
+                                    div [ class "quick-tags" ]
+                                        (List.map (\cat -> span [ class "tag" ] [ text cat ]) cats)
 
                                 Nothing ->
                                     text ""
@@ -1243,7 +1242,7 @@ viewBody model =
                         else
                             div [ class "autogrid" ] (queueCards ++ fillCards)
                 , div [ class "discover-more" ]
-                    [ h3 [ class "category-title" ] [ text "Keep browsing" ]
+                    [ h3 [] [ text "Keep browsing" ]
                     , div [ class "quick-tags" ]
                         (List.map viewTagLink discoverTags)
                     ]
@@ -1340,8 +1339,8 @@ viewEpisodeCard maybeLib maybeRss episode =
     in
     div [ class "episode-card" ]
         [ a [ href (episodeUrl maybeRss episode.id) ]
-            [ div [ class "episode-thumb-wrapper" ]
-                [ viewThumbInner "episode-thumb" (episodeThumbnail episode)
+            [ div [ class "thumb-wrapper" ]
+                [ viewThumbInner (episodeThumbnail episode)
                 , case episode.durationSeconds of
                     Just seconds ->
                         let
@@ -1411,12 +1410,12 @@ viewEpisodeCard maybeLib maybeRss episode =
         ]
 
 
-viewThumbInner : String -> Maybe Url -> Html msg
-viewThumbInner className maybeUrl =
+viewThumbInner : Maybe Url -> Html msg
+viewThumbInner maybeUrl =
     case maybeUrl of
         Just url ->
             img
-                [ class className
+                [ class "thumb"
                 , src ("/proxy/thumb/" ++ Url.percentEncode (Url.toString url))
                 , A.attribute "loading" "lazy"
                 , A.attribute "decoding" "async"
@@ -1424,7 +1423,7 @@ viewThumbInner className maybeUrl =
                 []
 
         Nothing ->
-            div [ class (className ++ " thumb-placeholder") ] []
+            text ""
 
 
 viewChannelCard : Maybe Library -> Channel -> Html Msg
@@ -1446,34 +1445,22 @@ viewChannelCard maybeLib channel =
     in
     div [ class "channel-card" ]
         [ a [ href ("/" ++ Url.percentEncode rss) ]
-            [ div [ class "channel-thumb-wrapper" ]
+            [ div [ class "thumb-wrapper" ]
                 (case displayThumb of
                     Just url ->
                         let
                             urlStr =
                                 Url.toString url
-
-                            thumbUrl =
-                                "/proxy/thumb/" ++ Url.percentEncode urlStr
-
-                            fgClass =
-                                if String.contains "ytimg.com" urlStr then
-                                    "channel-thumb-fg yt-cover"
-
-                                else
-                                    "channel-thumb-fg"
                         in
                         [ img
-                            [ class "channel-thumb-bg"
-                            , src thumbUrl
-                            , A.attribute "loading" "lazy"
-                            , A.attribute "decoding" "async"
-                            , A.attribute "aria-hidden" "true"
-                            ]
-                            []
-                        , img
-                            [ class fgClass
-                            , src thumbUrl
+                            [ class
+                                (if String.contains "ytimg.com" urlStr then
+                                    "thumb"
+
+                                 else
+                                    "thumb logo"
+                                )
+                            , src ("/proxy/thumb/" ++ Url.percentEncode urlStr)
                             , A.attribute "loading" "lazy"
                             , A.attribute "decoding" "async"
                             ]
@@ -1481,7 +1468,7 @@ viewChannelCard maybeLib channel =
                         ]
 
                     Nothing ->
-                        [ div [ class "channel-thumb thumb-placeholder" ] [] ]
+                        []
                 )
             ]
         , div [ class "channel-info" ]
@@ -1510,7 +1497,7 @@ viewChannelCard maybeLib channel =
                     text ""
             , case displayCount of
                 Just count ->
-                    div [ class "channel-footer" ] [ text (String.fromInt count ++ " episodes") ]
+                    div [ class "channel-meta" ] [ text (String.fromInt count ++ " episodes") ]
 
                 Nothing ->
                     text ""
