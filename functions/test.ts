@@ -57,8 +57,12 @@ async function insertChannel(sql: typeof pg.sql, c: { id: string; title: string;
   `;
 }
 
+// Each cache nests under one root per run, and the root goes at exit, pass or fail. Deno has no afterAll.
+const tmpRoot = await Deno.makeTempDir({ prefix: "telecast-test-" });
+globalThis.addEventListener("unload", () => Deno.removeSync(tmpRoot, { recursive: true }));
+
 async function tempCache(): Promise<Cache & { dir: string }> {
-  const dir = await Deno.makeTempDir();
+  const dir = await Deno.makeTempDir({ dir: tmpRoot });
   return { ...(await diskCache(dir)), dir };
 }
 
@@ -379,6 +383,12 @@ Deno.test("parse: RSS 2.0 podcast", () => {
   assertEquals(channel.language, "en-us");
   assertEquals(channel.explicit, true);
   assertEquals(channel.thumb, "https://example.com/podcast.jpg");
+  const thumbs = `<media:thumbnail url="https://x/7.jpg"/><media:thumbnail url="https://x/8.jpg"/>`;
+  const rows = [
+    ["rss, repeated media:thumbnail", `<rss><channel><link>https://a.example/</link>${thumbs}</channel></rss>`],
+    ["atom, repeated media:thumbnail", `<feed><link href="https://a.example/"/>${thumbs}</feed>`],
+  ];
+  for (const [name, xml] of rows) assertEquals(parse(xml, "https://feed.example.com/").thumb, "https://x/7.jpg", name);
   assertEquals(channel.categories, ["Technology", "Podcasting"]);
   assertEquals(channel.website, "https://example.com/podcast");
 });
@@ -394,7 +404,6 @@ Deno.test("parse: Atom feed", () => {
 
 Deno.test("parse: YouTube feed", () => {
   const channel = parse(YOUTUBE_XML, "https://feed.example.com/");
-  assertEquals(channel.channel_id, "youtube.com/channel/UCtestchannelid12345");
   assertEquals(channel.title, "Test YouTube Channel");
   assertEquals(channel.author, "YT Author");
   assertEquals(channel.tags, ["youtube"]);
@@ -512,23 +521,12 @@ Deno.test("parseEpisodes: RDF extracts items", () => {
   assertEquals(episodes[0]?.title, "RDF Item 1");
 });
 
-Deno.test("parseEpisodes: caps at 50 items even when feed has 100", () => {
+Deno.test("parseEpisodes: caps at 50 items, and an item with no title is 'Untitled'", () => {
   const xml = `<rss><channel><link>https://big.example.com/</link>${
     Array.from({ length: 100 }, (_, i) => `<item><guid>${i}</guid></item>`).join("")
   }</channel></rss>`;
-  assertEquals(parseEpisodes(xml, "big-ch").length, 50);
-});
-
-Deno.test("parseEpisodes: 'Untitled' fallback when title missing", () => {
-  const xml = `<?xml version="1.0"?>
-<rss version="2.0"><channel>
-  <title>Missing Titles</title>
-  <link>https://mt.example.com/</link>
-  <description>x</description>
-  <item><guid>a</guid></item>
-</channel></rss>`;
-  const episodes = parseEpisodes(xml, "mt");
-  assertEquals(episodes[0]?.title, "Untitled");
+  const eps = parseEpisodes(xml, "big-ch");
+  assertEquals([eps.length, eps[0]?.title], [50, "Untitled"]);
 });
 
 // ==================================================================

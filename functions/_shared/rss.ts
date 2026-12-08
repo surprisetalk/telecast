@@ -323,7 +323,7 @@ function channelOf(xml: unknown, root: "rss" | "RDF"): unknown {
 // The result goes to httpsUrl unnarrowed, so an image that is not text fails the feed.
 function findThumbnail(channel: unknown): unknown {
   return get(channel, "image", "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
-    get(channel, "media:thumbnail", "@_url") || null;
+    get(list(get(channel, "media:thumbnail"))[0], "@_url") || null;
 }
 
 // An RSS channel can carry an Atom <link rel="self"> in the default namespace beside its page <link>. As in the Atom branch, the
@@ -377,7 +377,7 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       rss,
       title: sanitizeText(get(feed, "title")),
       description: sanitizeText(get(feed, "subtitle") || get(feed, "description")),
-      thumb: httpsUrl(get(feed, "icon") || get(feed, "logo") || get(feed, "media:thumbnail", "@_url")),
+      thumb: httpsUrl(get(feed, "icon") || get(feed, "logo") || get(list(get(feed, "media:thumbnail"))[0], "@_url")),
       updated_at: new Date(),
       author: sanitizeText(get(feed, "author", "name")),
       language: str(get(feed, "@_xml:lang")) || null,
