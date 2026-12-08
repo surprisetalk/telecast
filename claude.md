@@ -1,17 +1,15 @@
 # claude.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Development
 
 ```bash
-deno task serve       # server.ts on 127.0.0.1:8047: public/, /search, and the proxies
-npm run dev-client    # Elm watch/compile with debug mode
-elm make src/Main.elm --output=public/elm.js  # Production build
-deno run -A scripts/refresh.ts  # Batch refresh feeds (pc timer, every 5 min)
-deno run -A scripts/seed.ts --dry-run    # Discover new channels (pc timer, weekly)
-deno run -A scripts/curate.ts --dry-run               # Assign tag:featured (pc timer, daily)
-deno task status                                      # Production status; snitch runs it hourly on pc
+deno task serve                                              # server.ts on 127.0.0.1:8047: public/, /search, and the proxies
+npm run dev-client                                           # Elm watch/compile with debug mode
+npx elm make src/Main.elm --optimize --output=public/elm.js  # Production build
+deno run -A --env-file=.env scripts/refresh.ts               # Batch refresh feeds (pc timer, every 5 min)
+deno run -A --env-file=.env scripts/seed.ts --dry-run        # Discover new channels (pc timer, weekly)
+deno run -A --env-file=.env scripts/curate.ts --dry-run      # Assign tag:featured (pc timer, daily)
+deno task status                                             # Production status; snitch runs it hourly on pc
 ```
 
 Requires `.env` with `DATABASE_URL`, a postgres URL. postgres.js reads a unix socket only from `PGHOST`, so the socket form is
@@ -28,10 +26,11 @@ release above its prereleases. `elm@0.19.1` gets its binary from a postinstall s
 ### Checks
 
 `.githooks/pre-commit` runs offline on committed files: fmt, lint, the type check, Elm, and Go run beside the deno tests, which set its wall
-time. It gives each `.env` key a dead value and fails on a `.env` key it does not list, so no test reaches pc's live database. Tests get a
-database from pgtemp, and `NO_DB` in `server.harness.ts` names a socket that no host has. Check that the hook stays offline with
-`unshare -rn sh -c 'ip link set lo up && .githooks/pre-commit'`. `deno task status` checks production in under 1 s: each probe gets 800 ms,
-and a slow check reads a result that an event stores, like the fence line under Production.
+time. On a loaded pc the hook stays above its 10 s target, and no cheap cut remains: the floor is `server.test.ts`, a pgtemp cold boot and
+then its tests in turn, one of which waits out `STOP_GRACE_S`. It gives each `.env` key a dead value and fails on a `.env` key it does not
+list, so no test reaches pc's live database. Tests get a database from pgtemp, and `NO_DB` in `server.harness.ts` names a socket that no
+host has. Check that the hook stays offline with `unshare -rn sh -c 'ip link set lo up && .githooks/pre-commit'`. `deno task status` checks
+production in under 1 s: each probe gets 800 ms, and a slow check reads a result that an event stores, like the fence line under Production.
 
 ## Architecture
 
@@ -44,12 +43,13 @@ Telecasts is a podcast/video feed aggregator with:
 
 ### Endpoints
 
-| Route                   | Handler                             | Purpose                                      |
-| ----------------------- | ----------------------------------- | -------------------------------------------- |
-| `/search`               | `functions/search.ts`               | Full-text search via PostgreSQL `to_tsquery` |
-| `/proxy/rss/[[path]]`   | `functions/proxy/rss/[[path]].ts`   | RSS/Atom/RDF fetch, parse, cache             |
-| `/proxy/thumb/[[path]]` | `functions/proxy/thumb/[[path]].ts` | Image proxy: sharp resize to 256 px webp     |
-| `/episodes/[[path]]`    | `server.ts`                         | The feed's episodes as JSON, for the TUI     |
+| Route                   | Handler                             | Purpose                                                       |
+| ----------------------- | ----------------------------------- | ------------------------------------------------------------- |
+| `/search`               | `functions/search.ts`               | Full-text search via PostgreSQL `websearch_to_tsquery`        |
+| `/proxy/rss/[[path]]`   | `functions/proxy/rss/[[path]].ts`   | RSS/Atom/RDF fetch, parse, cache                              |
+| `/proxy/thumb/[[path]]` | `functions/proxy/thumb/[[path]].ts` | Image proxy: sharp resize to 256 px webp                      |
+| `/episodes/[[path]]`    | `server.ts`                         | The feed's episodes as JSON, for the TUI                      |
+| `/feeds.json`           | `server.ts`                         | Every channel's rss URL as a JSON array, one reader at a time |
 
 ### Feed Formats
 
@@ -58,7 +58,7 @@ Supports RSS 2.0, Atom, RDF, and YouTube channel feeds. Feed parsing logic in `f
 ### Data Flow
 
 1. User subscribes to RSS URL → stored in localStorage via Elm ports
-2. Frontend requests `/proxy/rss/{url}` → Worker fetches/caches feed, upserts to PostgreSQL
+2. Frontend requests `/proxy/rss/{url}` → `server.ts` fetches/caches the feed and upserts the channel to PostgreSQL
 3. Episodes render in middle column → playback tracked client-side
 
 ### Caches and limits
@@ -79,8 +79,8 @@ handler answers a failure with 500, or with 503 when it is busy.
 
 ### Search
 
-Full-text search uses PostgreSQL `to_tsquery`. Special syntax: `tag:{tag_name}` filters channels by tag membership (channels have a
-`tags text[]` column).
+Full-text search uses PostgreSQL `websearch_to_tsquery`. Special syntax: `tag:{tag_name}` filters channels by tag membership (channels have
+a `tags text[]` column).
 
 ### Curation & Discovery
 
@@ -105,27 +105,6 @@ reads), `functions/_shared/youtube.ts` (channel-URL → feed-URL resolution, sha
 
 ## Elm Frontend
 
-### Core Types
-
-```elm
-type alias Library = { channels, episodes, history, settings }
-type alias Channel = { title, description, thumb, rss, author, episodeCount, categories }
-type alias Episode = { id, title, thumb, src, description }
-type alias Playback = { t : Time.Posix, s : (current, duration) }
-```
-
 ### Ports
 
 The library arrives from localStorage as the init flags. One outgoing port, `librarySaving`, persists it on change.
-
-### Loading Pattern
-
-```elm
-type Loadable a = Loadable (Maybe (Result String a))
-```
-
-`Nothing` is loading, `Just (Err e)` failed, `Just (Ok a)` loaded.
-
-## Code Style
-
-`deno fmt` (config in deno.json): 2-space indent, 140 char width. Elm has no semicolons.

@@ -8,6 +8,8 @@ a minimalist & free youtube alternative
 GET /search                # search video
 GET /proxy/rss/*           # fetch rss feeds
 GET /proxy/thumb/*         # cache thumbnails
+GET /episodes/*            # a feed's episodes as JSON
+GET /feeds.json            # every channel's rss URL
 /remix?src=<episode src>&t=90,150&filter=grayscale&note=95:Look%20here   # app route: the player clips, filters, and annotates
 ```
 
@@ -62,17 +64,17 @@ deno run --env-file=.env --allow-net --allow-env --allow-read scripts/seed.ts --
 # curate: sync tag:featured to scripts/curation.json priority (06:30 UTC on pc: telecast-curate.timer)
 deno run --env-file=.env --allow-net --allow-env --allow-read scripts/curate.ts --dry-run
 
-# production status in under 1 s: site, feed freshness, refresh/curate runs, fence, deploy match, Busy answers, backup, DB size; exits 1 when any score is below 1.0
+# production status in under 1 s (conditions: grade() in scripts/status.ts); exits 1 when any score is below 1.0
 deno task status
 ```
 
-Drop `--dry-run` to write. `scripts/curation.json` is the hand-editable curation surface: `priority` lists the featured human picks. To unfeature a
-channel, remove it from `priority`. `scripts/lectures.json` holds curated MOOC/lecture channel https URLs for the seeder.
+Drop `--dry-run` to write. `scripts/curation.json` is the hand-editable curation surface: `priority` lists the featured human picks. To
+unfeature a channel, remove it from `priority`. `scripts/lectures.json` holds curated MOOC/lecture channel https URLs for the seeder.
 
 ## tui
 
-browse `tag:featured` and play with `mpv` (must be on PATH). It reads `/episodes/{url}`, the first 50 episodes of the feed as JSON, parsed by
-`functions/_shared/rss.ts`.
+browse `tag:featured` and play with `mpv` (must be on PATH). It reads `/episodes/{url}`, the first 50 episodes of the feed as JSON, parsed
+by `functions/_shared/rss.ts`.
 
 ```bash
 cd tui && go run .

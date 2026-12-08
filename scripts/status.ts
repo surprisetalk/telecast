@@ -96,20 +96,19 @@ async function measured<T>(what: string, f: () => Promise<T>): Promise<Measured<
 }
 
 async function searchMs(): Promise<number> {
-  const url = SEARCH_URL;
   const t0 = performance.now();
-  const res = await fetch(url, { signal: AbortSignal.timeout(PROBE_MS) });
+  const res = await fetch(SEARCH_URL, { signal: AbortSignal.timeout(PROBE_MS) });
   const body = await res.text();
   const ms = performance.now() - t0;
-  if (res.status !== 200) throw new Error(`Expected HTTP 200 from ${url}, received ${res.status} ${res.statusText}.`);
+  if (res.status !== 200) throw new Error(`Expected HTTP 200 from ${SEARCH_URL}, received ${res.status} ${res.statusText}.`);
   let rows: unknown;
   try {
     rows = JSON.parse(body);
   } catch {
-    throw new Error(`Expected a JSON array of featured channels from ${url}, received: ${body.slice(0, 200)}`);
+    throw new Error(`Expected a JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
   }
   if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error(`Expected a non-empty JSON array of featured channels from ${url}, received: ${body.slice(0, 200)}`);
+    throw new Error(`Expected a non-empty JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
   }
   return ms;
 }
@@ -129,8 +128,14 @@ export function parseInvocationId(text: string): string {
 // The fence lives in the unit, so it changes only with a restart, and each start of the server probes it once.
 async function fenceProbe(): Promise<boolean> {
   const id = parseInvocationId(await run("systemctl", ["show", "telecast-web", "--property=InvocationID"]));
-  const match = `MESSAGE=${FENCE_HOLDS}`;
-  return (await run("journalctl", [`_SYSTEMD_INVOCATION_ID=${id}`, match, "--lines=1", "--output=cat", "--quiet", "--no-pager"])).trim() ===
+  return (await run("journalctl", [
+    `_SYSTEMD_INVOCATION_ID=${id}`,
+    `MESSAGE=${FENCE_HOLDS}`,
+    "--lines=1",
+    "--output=cat",
+    "--quiet",
+    "--no-pager",
+  ])).trim() ===
     FENCE_HOLDS;
 }
 
@@ -284,11 +289,6 @@ async function run(cmd: string, args: string[]): Promise<string> {
   return new TextDecoder().decode(out.stdout);
 }
 
-async function lastRunS(unit: string): Promise<number | null> {
-  const props = "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp";
-  return lastRunAgeS(unit, await run("systemctl", ["show", unit, props, "--timestamp=unix"]), Date.now());
-}
-
 // NOTE: ls-remote asks GitHub over HTTPS, in about 250 ms. Alternative: origin's ssh URL. Its handshake takes about 800 ms, which
 // leaves the status check no margin under 1 s. The repo is public, so HTTPS needs no key.
 export function httpsRemote(url: string): string {
@@ -407,7 +407,17 @@ if (import.meta.main) {
   const [search, stats, curate, fence, cache, refresh, deploy, busy, backup, memory] = await Promise.all([
     measured(`fetching ${SEARCH_URL}`, searchMs),
     measured("querying the channel table", () => dbStats(url)),
-    measured("reading systemctl show telecast-curate.service", () => lastRunS("telecast-curate.service")),
+    measured("reading systemctl show telecast-curate.service", async () =>
+      lastRunAgeS(
+        "telecast-curate.service",
+        await run("systemctl", [
+          "show",
+          "telecast-curate.service",
+          "--property=LoadState,ActiveState,Result,ExecMainExitTimestamp",
+          "--timestamp=unix",
+        ]),
+        Date.now(),
+      )),
     measured("reading the fence line of telecast-web's start from the journal", fenceProbe),
     measured("summing cache/", () => cacheBytes(CACHE_DIRS)),
     measured("reading the last success of telecast-refresh.service", lastRefreshS),

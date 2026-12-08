@@ -1,6 +1,5 @@
 /node_modules
 .DS_Store
-elm.json
 /elm-stuff
 public/elm.js
 .env

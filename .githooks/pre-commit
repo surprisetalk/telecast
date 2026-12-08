@@ -50,7 +50,14 @@ trap 'rm -f "$report" "$lane"' EXIT
   }
   # The type check. deno check fetches a missing npm package even with --cached-only, and deno test --cached-only fails instead.
   deno test --cached-only --no-run server*.ts functions/**/*.ts scripts/**/*.ts
-  cd tui && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+  cd tui
+  unformatted=$(gofmt -l .)
+  if [ -n "$unformatted" ]; then
+    echo "gofmt: expected no unformatted files in tui/, received: $unformatted. Run gofmt -w tui/." >&2
+    exit 1
+  fi
+  go vet ./...
+  go test ./...
 ) >"$lane" 2>&1 &
 lane_pid=$!
 
