@@ -13,8 +13,9 @@
 // REVIEW: One budget covers both proxies, and a request reserves what it holds as it holds it: bytes read times a measured factor,
 // and for a thumb the decoded pixels. Alternative: weigh each request at its worst case up front. It is simpler, but 40 small thumbs
 // then answer 503 Busy though they hold 4 MB. Cost: a reservation can fail mid-body, so the work so far is lost.
-// REVIEW: Only requests that call fetch take a slot, so cache hits never get a 503. Alternative: wrap the whole handler. It also
-// counts cache hits, and a library load of 30 cached feeds would 503. Cost: a cache hit on a 45 MB feed is not counted.
+// REVIEW: Only requests that call fetch or parse a feed take a slot, so a /proxy/ cache hit never gets a 503, but an /episodes/ cache hit
+// reserves its parse and can. Alternative: wrap the whole handler. It also counts /proxy/ cache hits, and a library load of 30 cached
+// feeds would 503. Cost: a /proxy/rss/ cache hit on a 45 MB feed is not counted.
 const MB = 1e6;
 // 10% headroom: 80 parallel thumbs peaked at 2.04 GB with the full 1948 MB, 2.5% under the kill line.
 export const BUDGET = 0.9 * (2048 - 100) * MB;
@@ -47,7 +48,11 @@ async function reserve(slot: Slot, bytes: number): Promise<void> {
   for (let waited = 0;; waited++) {
     const state = slot.state;
     // A reserve can wake after its handler returned (fetch timeout, readCapped cap, cancel). Adding then would leak the bytes.
-    if (state.kind === "done") throw new Error("done");
+    if (state.kind === "done") {
+      throw new Error(
+        "Expected a budget reserve while its proxy handler runs, received one after the handler returned (fetch timeout, readCapped cap, or cancel). budget.ts adds nothing, and the late work is discarded.",
+      );
+    }
     // A handler that catches the refusal and fetches again stays Busy and logs once.
     if (state.kind === "evicted" || state.kind === "refused") {
       slot.state = { kind: "refused", why: state.why };
