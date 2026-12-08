@@ -36,7 +36,7 @@ production in under 1 s: each probe gets 800 ms, and a slow check reads a result
 
 Telecasts is a podcast/video feed aggregator with:
 
-- **Frontend** (`src/Main.elm`): Elm 0.19.1 SPA with localStorage ports for library persistence
+- **Frontend** (`src/Main.elm`): Elm 0.19.1 SPA. The library loads from localStorage as flags and saves through one port.
 - **Backend** (`server.ts`, handlers in `functions/`, the proxies' memory budget in `functions/_shared/budget.ts`): `deno serve`, with feed
   and thumb caches on disk in `cache/`
 - **Database**: PostgreSQL (schema in `db.sql`)
@@ -53,13 +53,13 @@ Telecasts is a podcast/video feed aggregator with:
 
 ### Feed Formats
 
-Supports RSS 2.0, Atom, RDF, and YouTube channel feeds. Feed parsing logic in `functions/_shared/rss.ts`.
+`functions/_shared/rss.ts` parses RSS 2.0, Atom, RDF, and YouTube channel feeds.
 
 ### Data Flow
 
-1. User subscribes to RSS URL → stored in localStorage via Elm ports
+1. The user subscribes to an RSS URL. The `librarySaving` port stores it in localStorage.
 2. Frontend requests `/proxy/rss/{url}` → `server.ts` fetches/caches the feed and upserts the channel to PostgreSQL
-3. Episodes render in middle column → playback tracked client-side
+3. The frontend shows episodes in a grid and tracks playback in the client.
 
 ### Caches and limits
 
@@ -91,9 +91,9 @@ a `tags text[]` column).
   survive. `search.ts` also shows `tag:featured` by recent content (not gated/ordered by the broken `quality` score, unlike other tag
   pages).
 - **Seeding** new channels: `scripts/seed.ts` mines YouTube channel links from Hacker News (Algolia API), samples a pinned GitHub dataset of
-  channel ids, indexes the archive.org collection feeds in `ARCHIVE_FEEDS`, and reads `scripts/lectures.json` (curated lecture channels, tagged `lectures`).
-  It resolves YouTube links via `functions/_shared/youtube.ts` and inserts rows; a row that exists only gains tags. `refresh.ts` then fills
-  in episodes/tags/quality.
+  channel ids, indexes the archive.org collection feeds in `ARCHIVE_FEEDS`, and reads `scripts/lectures.json` (curated lecture channels,
+  tagged `lectures`). It resolves YouTube links via `functions/_shared/youtube.ts` and inserts rows; a row that exists only gains tags.
+  `refresh.ts` then fills in episodes/tags/quality.
 
 ### Scripts & timers
 

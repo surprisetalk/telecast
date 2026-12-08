@@ -73,15 +73,9 @@ unfeature a channel, remove it from `priority`. `scripts/lectures.json` holds cu
 
 ## tui
 
-browse `tag:featured` and play with `mpv` (must be on PATH). It reads `/episodes/{url}`, the first 50 episodes of the feed as JSON, parsed
-by `functions/_shared/rss.ts`.
+The TUI browses `tag:featured` and plays episodes with `mpv`, which must be on PATH. It reads `/episodes/{url}`, the first 50 episodes of
+the feed as JSON, parsed by `functions/_shared/rss.ts`.
 
 ```bash
 cd tui && go run .
 ```
-
-## TODO
-
-- TODO: You see the app icon in white on black, like the favicon, when you install the app.
-  1. Redraw `public/icon-192.png`, `public/icon-512.png`, and `public/apple-touch-icon.png`: they still carry the old amber on warm black.
-  2. Keep each size, because `server.test.ts` checks the sizes that `manifest.json` declares.

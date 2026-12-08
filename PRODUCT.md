@@ -7,8 +7,8 @@ product
 ## Users
 
 People who want a calm, ad-free way to follow podcasts, YouTube channels, and video/audio RSS feeds in one place. They arrive to search for
-a channel, browse a topic, or catch up on their own subscribed feed. Context: a personal media app, used at leisure on desktop and mobile,
-often in a dim room ("lean back" viewing), where the player is the point.
+a channel, browse a topic, or catch up on their own subscribed feed. They use it at leisure on desktop and mobile, often in a dim room. The
+player is the point.
 
 ## Product Purpose
 
@@ -30,10 +30,10 @@ space.
 
 ## Design Principles
 
-- **Two inks.** White (#fff) for primary text. Gray (#999) for secondary text. Lines are #333, and only where whitespace cannot separate.
-- **Inversion means state.** A selected, active, or primary control has a white fill and black text. Nothing else uses a fill.
-- **Type makes the hierarchy.** One system sans. Headings are bold and tight. Body text is regular. Size steps: 0.8125rem, 1rem, 1.25rem,
-  2rem, 3rem. Times and dates use tabular numbers.
+- **Two inks.** White (#fff) for primary text. Gray (#999) for secondary text. Separator lines are #333, and only where whitespace cannot
+  separate.
+- **Inversion means state.** A selected, active, or primary control has a white fill and black text.
+- **Type makes the hierarchy.** One system sans. Headings are bold and tight. Body text is regular. Times and dates use tabular numbers.
 - **Space separates.** The space between sections is larger than the space within a section.
 - **Content leads.** A card is a thumbnail, then text. It has no border and no background. Hover underlines the title.
 - **No network fonts.** The page loads no font from a third party.
