@@ -34,23 +34,24 @@ export async function resolveYoutubeFeedUrl(rawUrl: string, fetcher: typeof fetc
   const isHandle = u.pathname.startsWith("/@") || u.pathname.startsWith("/c/") || u.pathname.startsWith("/user/");
   if (!isHandle) return { url: rawUrl };
   const pageUrl = `https://www.youtube.com${u.pathname}`;
-  let res: Response;
+  // The timeout signal also covers the body read, so the read stays in the try.
+  let html: string;
   try {
-    res = await fetcher(pageUrl, {
+    const res = await fetcher(pageUrl, {
       signal: AbortSignal.timeout(HANDLE_PAGE_TIMEOUT_MS),
       headers: {
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
         "accept-language": "en-US,en;q=0.9",
       },
     });
+    if (!res.ok) return { error: `Failed to resolve YouTube handle page ${pageUrl}: HTTP ${res.status} ${res.statusText}` };
+    html = await res.text();
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
       throw new Error(`Timed out after ${HANDLE_PAGE_TIMEOUT_MS} ms fetching ${pageUrl}`);
     }
     throw err;
   }
-  if (!res.ok) return { error: `Failed to resolve YouTube handle page ${pageUrl}: HTTP ${res.status} ${res.statusText}` };
-  const html = await res.text();
   const patterns = [
     /"channelId":"(UC[\w-]+)"/,
     /"externalId":"(UC[\w-]+)"/,

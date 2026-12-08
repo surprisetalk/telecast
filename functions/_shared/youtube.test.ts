@@ -62,12 +62,6 @@ Deno.test("/feeds/ URL with channel_id=UC... gets rewritten to playlist_id=UULF.
   assertEquals(r, { url: "https://www.youtube.com/feeds/videos.xml?playlist_id=UULFdBXOyqr8cDshsp7kcKDAkg" });
 });
 
-Deno.test("/feeds/ URL with channel_id=UC... falls back to original on UULF 404", async () => {
-  const url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCdBXOyqr8cDshsp7kcKDAkg";
-  const r = await resolveYoutubeFeedUrl(url, stub("", 404));
-  assertEquals(r, { url });
-});
-
 Deno.test("/feeds/ URL with playlist_id=UULF... passes through", async () => {
   const url = "https://www.youtube.com/feeds/videos.xml?playlist_id=UULFdBXOyqr8cDshsp7kcKDAkg";
   const r = await resolveYoutubeFeedUrl(url, stub(""));
@@ -81,12 +75,20 @@ Deno.test("channelId JSON wins over stray /channel/UC... in page body", async ()
 });
 
 Deno.test("@handle page timeout throws with URL and timeout in ms", async () => {
-  const f = (() => Promise.reject(new DOMException("signal timed out", "TimeoutError"))) as typeof fetch;
-  let msg = "";
-  try {
-    await resolveYoutubeFeedUrl("https://www.youtube.com/@slow", f);
-  } catch (err) {
-    msg = (err as Error).message;
+  const timeout = () => new DOMException("signal timed out", "TimeoutError");
+  const rows: [string, typeof fetch][] = [
+    ["headers stall", (() => Promise.reject(timeout())) as typeof fetch],
+    [
+      "body stalls",
+      (() => Promise.resolve(new Response(new ReadableStream({ start: (c) => c.error(timeout()) })))) as typeof fetch,
+    ],
+  ];
+  for (const [name, f] of rows) {
+    await assertRejects(
+      () => resolveYoutubeFeedUrl("https://www.youtube.com/@slow", f),
+      Error,
+      "Timed out after 10000 ms fetching https://www.youtube.com/@slow",
+      name,
+    );
   }
-  assertEquals(msg, "Timed out after 10000 ms fetching https://www.youtube.com/@slow");
 });

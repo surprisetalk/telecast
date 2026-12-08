@@ -326,6 +326,13 @@ function findThumbnail(channel: unknown): unknown {
     get(channel, "media:thumbnail", "@_url") || null;
 }
 
+// An RSS channel can carry an Atom <link rel="self"> in the default namespace beside its page <link>. As in the Atom branch, the
+// page link wins, and among page links the first wins. A lone <link> passes as is, so its channel_id stays the same.
+function pageLink(channel: unknown): unknown {
+  const links = get(channel, "link");
+  return Array.isArray(links) ? links.find((l) => typeof l === "string") ?? links[0] : links;
+}
+
 export function parse(xmlText: string, sourceUrl: string): Channel {
   return fit(channel(xmlText, sourceUrl), channelChecks, "channel");
 }
@@ -383,9 +390,10 @@ function channel(xmlText: string, sourceUrl: string): Channel {
 
   if (get(xml, "rss")) {
     const channel = channelOf(xml, "rss");
-    const link = httpsUrl(get(channel, "link"));
+    const rawLink = pageLink(channel);
+    const link = httpsUrl(rawLink);
     return {
-      channel_id: generateChannelId(get(channel, "link")),
+      channel_id: generateChannelId(rawLink),
       rss,
       title: sanitizeText(get(channel, "title")),
       description: sanitizeText(get(channel, "description")),
@@ -402,9 +410,10 @@ function channel(xmlText: string, sourceUrl: string): Channel {
 
   if (get(xml, "RDF")) {
     const channel = channelOf(xml, "RDF");
-    const link = httpsUrl(get(channel, "link"));
+    const rawLink = pageLink(channel);
+    const link = httpsUrl(rawLink);
     return {
-      channel_id: generateChannelId(get(channel, "link")),
+      channel_id: generateChannelId(rawLink),
       rss,
       title: sanitizeText(get(channel, "title")),
       description: sanitizeText(get(channel, "description")),

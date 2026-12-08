@@ -227,25 +227,6 @@ const HTML_NOT_A_FEED = `<!DOCTYPE html>
   <body><h1>This is an HTML page, not RSS.</h1></body>
 </html>`;
 
-function bigFeedXml(itemCount: number): string {
-  const items = Array.from({ length: itemCount }, (_, i) =>
-    `<item>
-      <title>Item ${i}</title>
-      <guid>item-${i}-guid</guid>
-      <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
-      <enclosure url="https://example.com/${i}.mp3" length="100" type="audio/mpeg"/>
-    </item>`).join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
-  <channel>
-    <title>Big Feed</title>
-    <link>https://big.example.com/</link>
-    <description>A feed with many items</description>
-    ${items}
-  </channel>
-</rss>`;
-}
-
 // ==================================================================
 // Parser unit tests (functions/_shared/rss.ts)
 // ==================================================================
@@ -326,7 +307,7 @@ Deno.test("parseDate", () => {
     { name: "null", input: null, expected: null },
     { name: "undefined", input: undefined, expected: null },
   ];
-  for (const { name, input, expected } of rows) assertEquals(parseDate(input as string)?.toISOString() ?? null, expected, name);
+  for (const { name, input, expected } of rows) assertEquals(parseDate(input)?.toISOString() ?? null, expected, name);
 });
 
 Deno.test("generateEpisodeId", () => {
@@ -449,6 +430,21 @@ Deno.test("parse: RDF / RSS 1.0 feed", () => {
   assertEquals(channel.website, "https://rdf.example.com/");
 });
 
+Deno.test("parse: a channel with two <link>s takes the page link and keeps the one-link channel_id", () => {
+  const page = "https://a.example/show";
+  const self = `<link xmlns="http://www.w3.org/2005/Atom" rel="self" href="https://feed.example.com/"/>`;
+  const rows = [
+    ["rss, one link", `<rss><channel><link>${page}</link></channel></rss>`],
+    ["rss, two text links", `<rss><channel><link>${page}</link><link>https://b.example/</link></channel></rss>`],
+    ["rss, atom self link first", `<rss><channel>${self}<link>${page}</link></channel></rss>`],
+    ["rdf, two text links", `<RDF><channel><link>${page}</link><link>https://b.example/</link></channel></RDF>`],
+  ];
+  for (const [name, xml] of rows) {
+    const c = parse(xml, "https://feed.example.com/");
+    assertEquals([c.website, c.channel_id], [page, "a.example/show"], name);
+  }
+});
+
 Deno.test("parse: a feed with no root, or no element that holds its link, throws naming the element", () => {
   const rows = [
     [HTML_NOT_A_FEED, "Expected a root <rss>, <feed>, or <RDF> element, received <html>."],
@@ -517,8 +513,10 @@ Deno.test("parseEpisodes: RDF extracts items", () => {
 });
 
 Deno.test("parseEpisodes: caps at 50 items even when feed has 100", () => {
-  const episodes = parseEpisodes(bigFeedXml(100), "big-ch");
-  assertEquals(episodes.length, 50);
+  const xml = `<rss><channel><link>https://big.example.com/</link>${
+    Array.from({ length: 100 }, (_, i) => `<item><guid>${i}</guid></item>`).join("")
+  }</channel></rss>`;
+  assertEquals(parseEpisodes(xml, "big-ch").length, 50);
 });
 
 Deno.test("parseEpisodes: 'Untitled' fallback when title missing", () => {
