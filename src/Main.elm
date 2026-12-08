@@ -149,9 +149,26 @@ main =
 init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
 init flags url key =
     let
+        decoded =
+            flags
+                |> D.decodeValue libraryDecoder
+                |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
+
         ( m, cmd ) =
             route url
-                (initModel flags key)
+                { library = decoded
+                , key = key
+                , channel = Nothing
+                , search = Nothing
+                , episode = Nothing
+                , refreshing = Nothing
+                , discoverPending = Nothing
+                , feedSnapshot = Nothing
+                , showHistory = False
+                , playerError = Nothing
+                , position = 0
+                , remix = Nothing
+                }
     in
     ( m
     , Cmd.batch
@@ -160,29 +177,6 @@ init flags url key =
         , Task.perform (always RefreshFeeds) (Task.succeed ())
         ]
     )
-
-
-initModel : D.Value -> Nav.Key -> Model
-initModel flags key =
-    let
-        decoded =
-            flags
-                |> D.decodeValue libraryDecoder
-                |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
-    in
-    { library = decoded
-    , key = key
-    , channel = Nothing
-    , search = Nothing
-    , episode = Nothing
-    , refreshing = Nothing
-    , discoverPending = Nothing
-    , feedSnapshot = Nothing
-    , showHistory = False
-    , playerError = Nothing
-    , position = 0
-    , remix = Nothing
-    }
 
 
 
@@ -223,12 +217,12 @@ type Msg
     | SearchEditing String
     | SearchDebounced String
     | SearchSubmitting
-    | ChannelSubscribing String Channel
-    | InitialFeedFetched String Channel (Result String Feed)
+    | ChannelSubscribing Channel
+    | InitialFeedFetched Channel (Result String Feed)
     | ChannelUnsubscribing String
     | EpisodeQueued Episode
     | EpisodeWatched Id
-    | SearchUrlFetched String Url (Result String Feed)
+    | SearchUrlFetched String (Result String Feed)
     | FeaturedFetched (Result String (List Channel))
     | DiscoverFeedFetched Url (Result String Feed)
     | MaybeRefreshDiscover (List Channel) Time.Posix
@@ -251,44 +245,20 @@ type Msg
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        FeedFetched rssUrl (Ok feed) ->
-            let
-                c =
-                    feed.channel
-
-                correctedFeed =
-                    { channel = c, episodes = Dict.map (\_ ep -> enrichEpisodeWith c ep) feed.episodes }
-
-                isStale =
-                    case model.channel of
-                        Just ( currentRss, _ ) ->
-                            currentRss /= rssUrl
-
-                        Nothing ->
-                            True
-            in
-            if isStale then
+        FeedFetched rssUrl result ->
+            if Maybe.map Tuple.first model.channel /= Just rssUrl then
                 ( model, Cmd.none )
 
             else
-                recordPlayback
-                    ( { model | channel = Just ( rssUrl, Loadable (Just (Ok correctedFeed)) ) }
-                    , Cmd.none
-                    )
+                case result of
+                    Ok feed ->
+                        recordPlayback
+                            ( { model | channel = Just ( rssUrl, Loadable (Just (Ok { feed | episodes = Dict.map (\_ ep -> enrichEpisodeWith feed.channel ep) feed.episodes })) ) }
+                            , Cmd.none
+                            )
 
-        FeedFetched rssUrl (Err err) ->
-            case model.channel of
-                Just ( currentRss, _ ) ->
-                    if rssUrl == currentRss then
-                        ( { model | channel = Just ( currentRss, Loadable (Just (Err err)) ) }
-                        , Cmd.none
-                        )
-
-                    else
-                        ( model, Cmd.none )
-
-                Nothing ->
-                    ( model, Cmd.none )
+                    Err err ->
+                        ( { model | channel = Just ( rssUrl, Loadable (Just (Err err)) ) }, Cmd.none )
 
         ChannelsFetched query result ->
             case model.search of
@@ -378,7 +348,11 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        ChannelSubscribing channelId channel ->
+        ChannelSubscribing channel ->
+            let
+                channelId =
+                    Url.toString channel.rss
+            in
             case model.channel of
                 Just ( _, Loadable (Just (Ok feed)) ) ->
                     let
@@ -409,12 +383,15 @@ update msg model =
                     ( modelWithChannel
                     , Cmd.batch
                         [ saveCmd
-                        , fetchFeed channel.rss (InitialFeedFetched channelId channel)
+                        , fetchFeed channel.rss (InitialFeedFetched channel)
                         ]
                     )
 
-        InitialFeedFetched rss channel (Ok feed) ->
+        InitialFeedFetched channel (Ok feed) ->
             let
+                rss =
+                    Url.toString channel.rss
+
                 enrichedEpisodes =
                     Dict.map (\_ ep -> enrichEpisodeWith channel ep) feed.episodes
             in
@@ -431,7 +408,7 @@ update msg model =
                 )
                 model
 
-        InitialFeedFetched _ _ (Err _) ->
+        InitialFeedFetched _ (Err _) ->
             ( model, Cmd.none )
 
         ChannelUnsubscribing channelId ->
@@ -467,7 +444,7 @@ update msg model =
                 (\lib -> { lib | watched = Set.insert episodeId lib.watched })
                 model
 
-        SearchUrlFetched query rssUrl result ->
+        SearchUrlFetched query result ->
             case model.search of
                 Just searchState ->
                     if searchState.query == query then
@@ -1191,7 +1168,7 @@ viewBody model =
 
                                         else
                                             button
-                                                [ onClick (ChannelSubscribing (Url.toString rss) feed.channel) ]
+                                                [ onClick (ChannelSubscribing feed.channel) ]
                                                 [ text "subscribe" ]
 
                                     _ ->
@@ -1518,7 +1495,7 @@ viewChannelCard maybeLib channel =
                             button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
 
                         else
-                            button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
+                            button [ class "card-action", onClick (ChannelSubscribing channel), title "Subscribe" ] [ text "＋" ]
                 , a [ href ("/" ++ Url.percentEncode rss), class "channel-title" ] [ text channel.title ]
                 ]
             , case channel.author of
@@ -1801,7 +1778,7 @@ startSearch query =
         in
         case Url.fromString normalized of
             Just rssUrl ->
-                ( Loadable Nothing, fetchFeed rssUrl (SearchUrlFetched query rssUrl) )
+                ( Loadable Nothing, fetchFeed rssUrl (SearchUrlFetched query) )
 
             Nothing ->
                 ( Loadable (Just (Err ("Expected a feed URL like https://example.com/feed.xml, received " ++ quoted query ++ ". Fix the URL, or search by name.")))
@@ -2252,7 +2229,15 @@ youtubeEntryDecoder =
 
 rssDecoder : Url -> List String -> X.Decoder Episode -> X.Decoder Feed
 rssDecoder rss itemPath itemDecoder =
-    X.map3 (\channel live items -> Feed channel (makeEpisodeDict (mergeLive (List.filterMap identity live) items)))
+    X.map3
+        (\channel liveMaybes items ->
+            let
+                live =
+                    List.filterMap identity liveMaybes
+            in
+            -- A stream that also appears as a regular item keeps its live entry.
+            Feed channel (makeEpisodeDict (live ++ List.filter (\item -> not (List.any (\l -> l.id == item.id) live)) items))
+        )
         (X.succeed (mkChannel rss)
             |> X.requiredPath [ "channel", "title" ] (X.single X.string)
             |> X.optionalPath [ "channel", "description" ] (X.single X.string) ""
@@ -2287,12 +2272,6 @@ liveStatusFromString s =
 
         _ ->
             Nothing
-
-
-mergeLive : List Episode -> List Episode -> List Episode
-mergeLive live items =
-    -- A stream that also appears as a regular item keeps its live entry.
-    live ++ List.filter (\item -> not (List.any (\l -> l.id == item.id) live)) items
 
 
 liveItemDecoder : X.Decoder (Maybe Episode)
@@ -2581,12 +2560,6 @@ youtubeHosts =
     [ "youtube.com", "www.youtube.com", "m.youtube.com", "www.youtube-nocookie.com" ]
 
 
-isVideoId : String -> Bool
-isVideoId id =
-    -- A browser resolves ".." and "%2e%2e" before it requests the page, so only the plain id alphabet may follow /embed/.
-    id /= "" && String.all (\c -> (Char.isAlphaNum c && Char.toCode c < 128) || c == '_' || c == '-') id
-
-
 parseRemixSrc : Maybe String -> Result String Source
 parseRemixSrc maybeSrc =
     let
@@ -2610,7 +2583,8 @@ parseRemixSrc maybeSrc =
                         String.toLower u.path
                 in
                 if List.member host youtubeHosts then
-                    if String.startsWith "/embed/" u.path && isVideoId id then
+                    -- A browser resolves ".." and "%2e%2e" before it requests the page, so only the plain id alphabet may follow /embed/.
+                    if String.startsWith "/embed/" u.path && id /= "" && String.all (\c -> (Char.isAlphaNum c && Char.toCode c < 128) || c == '_' || c == '-') id then
                         Ok
                             (YoutubeEmbed
                                 { protocol = Url.Https

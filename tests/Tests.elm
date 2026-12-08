@@ -285,19 +285,7 @@ navigation =
                 [ ( Nothing, Ok emptyLibrary ), ( Nothing, Err "x" ), ( Just { query = "x", results = Main.Loadable Nothing }, loadedLib ) ]
                     |> List.map (\( search, lib ) -> Main.navigableEpisodeIds Nothing search Nothing Nothing lib)
                     |> Expect.equal (List.repeat 3 ( [], Nothing ))
-        , test "navigableEpisodeIds: watched items are filtered out of queue" <|
-            \_ ->
-                let
-                    lib =
-                        { sampleLibrary
-                            | queue = Dict.fromList [ ( "ep3", sampleEpisode "ep3" ), ( "ep4", sampleEpisode "ep4" ) ]
-                            , watched = Set.fromList [ "ep4" ]
-                        }
-                in
-                Main.navigableEpisodeIds Nothing Nothing Nothing Nothing (Ok lib)
-                    |> Tuple.first
-                    |> Expect.equal [ "ep3" ]
-        , test "navigableEpisodeIds: my feed walks the grid: new queue items, then the snapshot, watched or not" <|
+        , test "navigableEpisodeIds: my feed without a snapshot drops watched queue items; with one it walks new queue items, then the snapshot" <|
             \_ ->
                 let
                     lib =
@@ -309,9 +297,9 @@ navigation =
                     snap =
                         Just [ sampleEpisode "b", sampleEpisode "a" ]
                 in
-                [ Nothing, Just (Set.singleton "x") ]
-                    |> List.map (\refreshing -> Main.navigableEpisodeIds Nothing Nothing snap refreshing (Ok lib) |> Tuple.first)
-                    |> Expect.equal [ [ "new", "b", "a" ], [ "b", "a" ] ]
+                [ ( Nothing, Nothing ), ( snap, Nothing ), ( snap, Just (Set.singleton "x") ) ]
+                    |> List.map (\( s, refreshing ) -> Main.navigableEpisodeIds Nothing Nothing s refreshing (Ok lib) |> Tuple.first)
+                    |> Expect.equal [ [ "a", "new" ], [ "new", "b", "a" ], [ "b", "a" ] ]
         , test "findSelectedEpisode: queue hit, channel-episode fallback, watch-history fallback, unknown id, no id, channel feed first" <|
             \_ ->
                 [ ( Just "ep3", Nothing, loadedLib )
