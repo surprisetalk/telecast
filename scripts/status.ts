@@ -87,33 +87,10 @@ async function measured<T>(what: string, f: () => Promise<T>): Promise<Measured<
     });
     return { ok: await Promise.race([f(), late]) };
   } catch (e) {
-    const msg = e instanceof DOMException && e.name === "TimeoutError"
-      ? `Timed out after ${PROBE_MS} ms ${what}`
-      : e instanceof Error
-      ? e.message
-      : String(e);
-    return { error: msg };
+    return { error: e instanceof Error ? e.message : String(e) };
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function searchMs(): Promise<number> {
-  const t0 = performance.now();
-  const res = await fetch(SEARCH_URL, { signal: AbortSignal.timeout(PROBE_MS) });
-  const body = await res.text();
-  const ms = performance.now() - t0;
-  if (res.status !== 200) throw new Error(`Expected HTTP 200 from ${SEARCH_URL}, received ${res.status} ${res.statusText}.`);
-  let rows: unknown;
-  try {
-    rows = JSON.parse(body);
-  } catch {
-    throw new Error(`Expected a JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
-  }
-  if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error(`Expected a non-empty JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
-  }
-  return ms;
 }
 
 export function parseInvocationId(text: string): string {
@@ -126,20 +103,6 @@ export function parseInvocationId(text: string): string {
     );
   }
   return m[1];
-}
-
-// The fence lives in the unit, so it changes only with a restart, and each start of the server probes it once.
-async function fenceProbe(): Promise<boolean> {
-  const id = parseInvocationId(await run("systemctl", ["show", "telecast-web", "--property=InvocationID"]));
-  return (await run("journalctl", [
-    `_SYSTEMD_INVOCATION_ID=${id}`,
-    `MESSAGE=${FENCE_HOLDS}`,
-    "--lines=1",
-    "--output=cat",
-    "--quiet",
-    "--no-pager",
-  ])).trim() ===
-    FENCE_HOLDS;
 }
 
 // telecast-web writes cache/ in the repo, and deno task runs in the repo, so the relative paths match.
@@ -210,23 +173,6 @@ export function lastRunAgeS(unit: string, text: string, nowMs: number): number |
     throw new Error(`Expected the last ${unit} run in the past, received unix ${m[1]}. Check this host's clock.`);
   }
   return ageS;
-}
-
-// Refresh runs every 5 min, so the status check often meets a run in progress, and the journal holds its last success.
-// UNIT= with _PID=1 names systemd's own job lines. --unit= ORs in more fields, and with the journal out of the page cache that lookup
-// took 990 ms, against 350 ms.
-async function lastRefreshS(): Promise<number | null> {
-  const unit = "telecast-refresh.service";
-  const journal = await run("journalctl", [
-    `UNIT=${unit}`,
-    "_PID=1",
-    `MESSAGE_ID=${JOB_DONE_ID}`,
-    "JOB_RESULT=done",
-    "--lines=1",
-    "--output=json",
-    "--no-pager",
-  ]);
-  return lastFinishAgeS(unit, journal, Date.now());
 }
 
 // pc restarts telecast-web on each write to the HEAD reflog. A web process that started before that write runs old code.
@@ -302,42 +248,11 @@ export function httpsRemote(url: string): string {
   return `https://github.com/${m[1]}`;
 }
 
-async function deployProbe() {
-  const reflogS = async () => {
-    const reflog = (await run("git", ["rev-parse", "--git-path", "logs/HEAD"])).trim();
-    const s = Math.floor(((await Deno.stat(reflog)).mtime?.getTime() ?? NaN) / 1000);
-    if (!(s > 0)) throw new Error(`Expected a modification time on ${reflog}, received none. Check the file system.`);
-    return s;
-  };
-  const origin = async () => {
-    const url = httpsRemote(await run("git", ["remote", "get-url", "origin"]));
-    return parseLsRemote(await run("git", ["ls-remote", url, "refs/heads/main"]));
-  };
-  const [head, reflog, startS, main] = await Promise.all([
-    run("git", ["rev-parse", "HEAD"]),
-    reflogS(),
-    run("systemctl", ["show", "telecast-web", "--property=ExecMainStartTimestamp", "--timestamp=unix"]),
-    origin(),
-  ]);
-  return { head: head.trim(), origin: main, startS: parseStartS(startS), reflogS: reflog };
-}
-
 // The journal may hold many lines. Cap the read, and crash at the cap instead of counting a partial window.
 const JOURNAL_LINES = 500_000;
 // journalctl --lines keeps the newest N lines. N lines back means older lines may be missing.
 export function atJournalCap(text: string): boolean {
   return text.split("\n").filter((l) => l !== "").length >= JOURNAL_LINES;
-}
-
-async function backupMtimeMs(): Promise<number | null> {
-  try {
-    const mtime = (await Deno.stat("nightly.dump")).mtime;
-    if (!mtime) throw new Error("Expected a modification time on nightly.dump, received none. Check the file system that holds it.");
-    return mtime.getTime();
-  } catch (e) {
-    if (e instanceof Deno.errors.NotFound) return null;
-    throw e;
-  }
 }
 
 export async function dbStats(url: string) {
@@ -393,7 +308,23 @@ if (import.meta.main) {
     );
   }
   const [search, stats, curate, fence, cache, refresh, deploy, busy, backup, memory] = await Promise.all([
-    measured(`fetching ${SEARCH_URL}`, searchMs),
+    measured(`fetching ${SEARCH_URL}`, async () => {
+      const t0 = performance.now();
+      const res = await fetch(SEARCH_URL, { signal: AbortSignal.timeout(PROBE_MS) });
+      const body = await res.text();
+      const ms = performance.now() - t0;
+      if (res.status !== 200) throw new Error(`Expected HTTP 200 from ${SEARCH_URL}, received ${res.status} ${res.statusText}.`);
+      let rows: unknown;
+      try {
+        rows = JSON.parse(body);
+      } catch {
+        throw new Error(`Expected a JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
+      }
+      if (!Array.isArray(rows) || rows.length === 0) {
+        throw new Error(`Expected a non-empty JSON array of featured channels from ${SEARCH_URL}, received: ${body.slice(0, 200)}`);
+      }
+      return ms;
+    }),
     measured("querying the channel table", () => dbStats(url)),
     measured("reading systemctl show telecast-curate.service", async () =>
       lastRunAgeS(
@@ -406,10 +337,55 @@ if (import.meta.main) {
         ]),
         Date.now(),
       )),
-    measured("reading the fence line of telecast-web's start from the journal", fenceProbe),
+    // The fence lives in the unit, so it changes only with a restart, and each start of the server probes it once.
+    measured("reading the fence line of telecast-web's start from the journal", async () => {
+      const id = parseInvocationId(await run("systemctl", ["show", "telecast-web", "--property=InvocationID"]));
+      return (await run("journalctl", [
+        `_SYSTEMD_INVOCATION_ID=${id}`,
+        `MESSAGE=${FENCE_HOLDS}`,
+        "--lines=1",
+        "--output=cat",
+        "--quiet",
+        "--no-pager",
+      ])).trim() ===
+        FENCE_HOLDS;
+    }),
     measured("summing cache/", () => cacheBytes(CACHE_DIRS)),
-    measured("reading the last success of telecast-refresh.service", lastRefreshS),
-    measured("comparing HEAD, origin/main, and telecast-web's start", deployProbe),
+    // Refresh runs every 5 min, so the status check often meets a run in progress, and the journal holds its last success.
+    // UNIT= with _PID=1 names systemd's own job lines. --unit= ORs in more fields, and with the journal out of the page cache that lookup
+    // took 990 ms, against 350 ms.
+    measured("reading the last success of telecast-refresh.service", async () => {
+      const unit = "telecast-refresh.service";
+      const journal = await run("journalctl", [
+        `UNIT=${unit}`,
+        "_PID=1",
+        `MESSAGE_ID=${JOB_DONE_ID}`,
+        "JOB_RESULT=done",
+        "--lines=1",
+        "--output=json",
+        "--no-pager",
+      ]);
+      return lastFinishAgeS(unit, journal, Date.now());
+    }),
+    measured("comparing HEAD, origin/main, and telecast-web's start", async () => {
+      const reflogS = async () => {
+        const reflog = (await run("git", ["rev-parse", "--git-path", "logs/HEAD"])).trim();
+        const s = Math.floor(((await Deno.stat(reflog)).mtime?.getTime() ?? NaN) / 1000);
+        if (!(s > 0)) throw new Error(`Expected a modification time on ${reflog}, received none. Check the file system.`);
+        return s;
+      };
+      const origin = async () => {
+        const url = httpsRemote(await run("git", ["remote", "get-url", "origin"]));
+        return parseLsRemote(await run("git", ["ls-remote", url, "refs/heads/main"]));
+      };
+      const [head, reflog, startS, main] = await Promise.all([
+        run("git", ["rev-parse", "HEAD"]),
+        reflogS(),
+        run("systemctl", ["show", "telecast-web", "--property=ExecMainStartTimestamp", "--timestamp=unix"]),
+        origin(),
+      ]);
+      return { head: head.trim(), origin: main, startS: parseStartS(startS), reflogS: reflog };
+    }),
     measured("reading the telecast-web journal for the past hour", async () => {
       const text = await run("journalctl", [
         "--unit=telecast-web.service",
@@ -425,7 +401,17 @@ if (import.meta.main) {
       }
       return countBusy(text);
     }),
-    measured("reading nightly.dump", async () => backupAgeS(await backupMtimeMs(), Date.now())),
+    measured("reading nightly.dump", async () => {
+      let stat: Deno.FileInfo;
+      try {
+        stat = await Deno.stat("nightly.dump");
+      } catch (e) {
+        if (e instanceof Deno.errors.NotFound) return null;
+        throw e;
+      }
+      if (!stat.mtime) throw new Error("Expected a modification time on nightly.dump, received none. Check the file system that holds it.");
+      return backupAgeS(stat.mtime.getTime(), Date.now());
+    }),
     measured(
       "reading telecast-web's memory",
       async () => parseMemory(await run("systemctl", ["show", "telecast-web", "--property=MemoryPeak,MemoryMax"])),

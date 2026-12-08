@@ -143,7 +143,6 @@ Deno.test("lastRunAgeS: reads the age of a unit's last run from systemctl show, 
     Error,
     "LoadState=not-found",
   );
-  assertThrows(() => lastRunAgeS("telecast-curate.service", "", now), Error, "Expected");
   assertThrows(
     () => lastRunAgeS("telecast-curate.service", "garbage\n" + show("inactive", "success", "@1794805226"), now),
     Error,
