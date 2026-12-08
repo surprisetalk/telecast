@@ -148,25 +148,13 @@ Deno.test("refreshChannels", async (t) => {
     assertEquals((await stats()).quality, 38);
   });
 
-  await t.step("a feed with a repeated guid refreshes and spares the rest", async () => {
-    // One INSERT ... ON CONFLICT cannot touch the same row twice, so a repeated guid made postgres reject the whole run.
-    const item =
-      `<item><title>Dup</title><guid>g1</guid><enclosure url="https://dup.example.org/1.mp3" type="audio/mpeg" length="1"/></item>`;
-    const rows = await seedRows([{ id: "dup", rss: "https://dup.example.org/feed" }, { id: "good", rss: "https://good.example.org/feed" }]);
-    await refreshChannels(
-      pg.sql,
-      fakeFetch((url) => url.includes("dup.") ? new Response(RSS.replace("</channel>", item + item + "</channel>")) : new Response(RSS)),
-      rows,
-    );
-    assertEquals((await state("dup")).last_success_at !== null, true);
-    assertEquals((await state("good")).last_success_at !== null, true);
-    assertEquals((await pg.sql`select count(*)::int as n from episode where channel_id = 'dup'`)[0]!.n, 1);
-  });
-
   await t.step("feed content that breaks a db.sql constraint marks its channel and spares the rest", async () => {
     // Each bad feed once made postgres reject the whole run, and its channel was picked again by every later run.
     const item = (x: string) => RSS.replace("</item>", x + "</item>");
     const nul = "\u0000";
+    // One INSERT ... ON CONFLICT cannot touch the same row twice, so a repeated guid made postgres reject the whole run.
+    const dup =
+      `<item><title>Dup</title><guid>g1</guid><enclosure url="https://dup.example.org/1.mp3" type="audio/mpeg" length="1"/></item>`;
     const bad: Record<string, [string, string]> = {
       durationTooBig: [item("<itunes:duration>99999999999</itunes:duration>"), "duration_seconds"],
       seasonTooBig: [item("<itunes:season>99999999999</itunes:season>"), "season"],
@@ -190,6 +178,7 @@ Deno.test("refreshChannels", async (t) => {
       okLong: item(`<description>${Array.from({ length: 200_000 }, (_, i) => "w" + i.toString(36) + "x").join(" ")}</description>`),
       okArray: item("<itunes:explicit>yes</itunes:explicit><itunes:explicit>no</itunes:explicit>"),
       okProtoLanguage: RSS.replace("</title><link>", "</title><language>constructor</language><link>"),
+      okDupGuid: RSS.replace("</channel>", dup + dup + "</channel>"),
       good: RSS,
     };
     const rows = await seedRows([...Object.keys(bad), ...Object.keys(ok)].map((id) => ({ id, rss: `https://h.example.org/${id}` })));
@@ -203,6 +192,7 @@ Deno.test("refreshChannels", async (t) => {
     assertEquals((await pg.sql`select duration_seconds from episode where channel_id = 'okFloat'`)[0]!.duration_seconds, 2);
     assertEquals((await pg.sql`select duration_seconds from episode where channel_id = 'okInfinity'`)[0]!.duration_seconds, null);
     assertEquals((await pg.sql`select explicit from episode where channel_id = 'okArray'`)[0]!.explicit, true);
+    assertEquals((await pg.sql`select count(*)::int as n from episode where channel_id = 'okDupGuid'`)[0]!.n, 1);
     // A language that names an Object.prototype key, like "constructor", is no language tag.
     assertEquals((await pg.sql`select tags from channel where channel_id = 'okProtoLanguage'`)[0]!.tags, ["audio"]);
   });

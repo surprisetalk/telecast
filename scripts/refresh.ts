@@ -218,7 +218,7 @@ const KEYWORD_TAG_MAP: Record<string, string[]> = {
 };
 
 function inferKeywordTags(episodes: Episode[]): string[] {
-  const text = episodes.slice(0, 20).map((e) => `${e.title ?? ""} ${e.description ?? ""}`).join(" ").toLowerCase();
+  const text = episodes.slice(0, 20).map((e) => `${e.title} ${e.description ?? ""}`).join(" ").toLowerCase();
   const hits: Record<string, number> = {};
   for (const [kw, tags] of Object.entries(KEYWORD_TAG_MAP)) {
     const m = text.match(new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"));
@@ -228,7 +228,7 @@ function inferKeywordTags(episodes: Episode[]): string[] {
 }
 
 function detectLanguageFromText(episodes: Episode[]): string | null {
-  const text = episodes.slice(0, 20).map((e) => e.title ?? "").join(" ");
+  const text = episodes.slice(0, 20).map((e) => e.title).join(" ");
   const ranges: Array<[RegExp, string]> = [
     [/[\u3040-\u309f\u30a0-\u30ff]/g, "japanese"],
     [/[\uac00-\ud7af]/g, "korean"],
@@ -255,7 +255,7 @@ function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
   if (channelInfo.categories) {
     const slugs = channelInfo.categories.map((s) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
     tags.push(...slugs.filter(Boolean));
-  }
+  } else tags.push(...inferKeywordTags(episodes));
 
   if (episodes.some((e) => e.src_type?.startsWith("video/"))) tags.push("video");
   else if (episodes.some((e) => e.src_type?.startsWith("audio/"))) tags.push("audio");
@@ -268,10 +268,6 @@ function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
   if (langTag) tags.push(langTag);
 
   if (channelInfo.explicit === true) tags.push("explicit");
-
-  if (!channelInfo.categories || channelInfo.categories.length === 0) {
-    tags.push(...inferKeywordTags(episodes));
-  }
 
   return tags;
 }

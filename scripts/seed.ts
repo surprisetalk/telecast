@@ -70,15 +70,6 @@ const ARCHIVE_FEEDS = [
   "https://archive.org/services/collection-rss.php?collection=ucberkeley-webcast",
 ];
 
-async function fromHackerNews(): Promise<string[]> {
-  const url = `https://hn.algolia.com/api/v1/search?query=youtube.com&tags=(story,comment)&hitsPerPage=1000`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`HN Algolia HTTP ${res.status}`);
-  const data = await res.json() as { hits?: unknown };
-  if (!Array.isArray(data.hits)) throw new Error(`HN Algolia: expected hits[] array, got ${typeof data.hits}`);
-  return linksFromHnHits(data.hits);
-}
-
 export async function fromGithub(fetcher: typeof fetch): Promise<string[]> {
   const res = await fetcher(GITHUB_URL, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`GitHub dataset HTTP ${res.status} for ${GITHUB_URL}`);
@@ -198,7 +189,14 @@ async function main() {
     }],
     ["archive", () => Promise.resolve(ARCHIVE_FEEDS)],
     ["github", () => fromGithub(fetch)],
-    ["hn", fromHackerNews],
+    ["hn", async () => {
+      const url = `https://hn.algolia.com/api/v1/search?query=youtube.com&tags=(story,comment)&hitsPerPage=1000`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (!res.ok) throw new Error(`HN Algolia HTTP ${res.status}`);
+      const data = await res.json() as { hits?: unknown };
+      if (!Array.isArray(data.hits)) throw new Error(`HN Algolia: expected hits[] array, got ${typeof data.hits}`);
+      return linksFromHnHits(data.hits);
+    }],
   ]);
   const unique = [...new Set(all)].slice(0, LIMIT);
   console.log(`\n${all.length} raw → ${unique.length} unique channels (limit ${LIMIT})\n`);
