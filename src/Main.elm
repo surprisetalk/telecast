@@ -4,7 +4,6 @@ import Browser
 import Browser.Dom
 import Browser.Events
 import Browser.Navigation as Nav
-import Char
 import Dict exposing (Dict)
 import Html exposing (..)
 import Html.Attributes as A exposing (class, href, id, src, title, value)
@@ -18,7 +17,7 @@ import Set exposing (Set)
 import Task
 import Time
 import Url exposing (Url)
-import Url.Parser as P exposing ((</>), (<?>), Parser)
+import Url.Parser as P exposing ((<?>))
 import Url.Parser.Query as Q
 import Xml.Decode as X
 
@@ -63,7 +62,6 @@ type alias Model =
     , refreshing : Maybe (Set String) -- Nothing = idle, Just pending = refreshing RSS URLs
     , discoverPending : Maybe { pending : Set String, buffer : List DiscoverEpisode } -- batched discover refresh
     , feedSnapshot : Maybe (List Episode) -- snapshot of queue on My Feed entry; sticky across watched marks
-    , featured : Loadable (List Channel)
     , showHistory : Bool
     , playerError : Maybe Id
     , position : Float -- currentTime of the playing media element, in seconds
@@ -95,7 +93,6 @@ type alias Library =
     , queue : Dict String Episode -- "watch later" queue: episode ID -> Episode
     , watched : Set String -- watched episode IDs
     , watchHistory : List Episode -- most recently played first, capped
-    , featured : List Channel -- cached tag:featured channels for bar
     , discover : List DiscoverEpisode -- cached recent episodes from featured channels for dimmed fill
     , discoverAt : Maybe Int -- posix millis of last discover refresh
     }
@@ -182,18 +179,6 @@ initModel flags key =
             flags
                 |> D.decodeValue libraryDecoder
                 |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
-
-        cachedFeatured =
-            case decoded of
-                Ok lib ->
-                    if List.isEmpty lib.featured then
-                        Loadable Nothing
-
-                    else
-                        Loadable (Just (Ok lib.featured))
-
-                Err _ ->
-                    Loadable Nothing
     in
     { library = Loadable (Just decoded)
     , key = key
@@ -203,7 +188,6 @@ initModel flags key =
     , refreshing = Nothing
     , discoverPending = Nothing
     , feedSnapshot = Nothing
-    , featured = cachedFeatured
     , showHistory = False
     , playerError = Nothing
     , position = 0
@@ -239,7 +223,7 @@ subscriptions _ =
 
 
 type Msg
-    = FeedFetched String (Maybe Id) (Result String Feed)
+    = FeedFetched Url (Maybe Id) (Result String Feed)
     | ChannelsFetched String (Result Http.Error (List Channel))
     | SearchEditing String
     | SearchDebounced String
@@ -249,15 +233,15 @@ type Msg
     | ChannelUnsubscribing String
     | EpisodeQueued Episode
     | EpisodeWatched Id
-    | SearchUrlFetched String String (Result String Feed)
+    | SearchUrlFetched String Url (Result String Feed)
     | FeaturedFetched (Result Http.Error (List Channel))
     | DiscoverFeedFetched Url (Result String Feed)
-    | MaybeRefreshDiscover Time.Posix
+    | MaybeRefreshDiscover (List Channel) Time.Posix
     | LinkClicked Browser.UrlRequest
     | UrlChanged Url
     | RefreshFeeds
     | RefreshFeedFetched String (Result String Feed)
-    | ChannelRetrying String
+    | ChannelRetrying
     | PlayerFailed Id
     | PlayerRetrying
     | TimeUpdated Float
@@ -272,11 +256,8 @@ type Msg
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        FeedFetched originalRss maybeEpisodeId (Ok feed) ->
+        FeedFetched rssUrl maybeEpisodeId (Ok feed) ->
             let
-                rssUrl =
-                    Url.fromString originalRss |> Maybe.withDefault feed.channel.rss
-
                 correctedFeed =
                     { feed | channel = (\c -> { c | rss = rssUrl }) feed.channel }
 
@@ -297,9 +278,9 @@ update msg model =
                     , Cmd.none
                     )
 
-        FeedFetched originalRss _ (Err err) ->
-            case ( Url.fromString originalRss, model.channel ) of
-                ( Just rssUrl, Just ( currentRss, _ ) ) ->
+        FeedFetched rssUrl _ (Err err) ->
+            case model.channel of
+                Just ( currentRss, _ ) ->
                     if rssUrl == currentRss then
                         ( { model | channel = Just ( currentRss, Loadable (Just (Err err)) ) }
                         , Cmd.none
@@ -308,7 +289,7 @@ update msg model =
                     else
                         ( model, Cmd.none )
 
-                _ ->
+                Nothing ->
                     ( model, Cmd.none )
 
         ChannelsFetched query result ->
@@ -372,9 +353,11 @@ update msg model =
                         ( { model | search = Just { searchState | results = Loadable (Just (Ok [])) } }, Cmd.none )
 
                     else
-                        ( { model | search = Just { searchState | results = Loadable Nothing } }
-                        , searchCmd query
-                        )
+                        let
+                            ( results, cmd ) =
+                                startSearch query
+                        in
+                        ( { model | search = Just { searchState | results = results } }, cmd )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -382,11 +365,12 @@ update msg model =
         SearchSubmitting ->
             case model.search of
                 Just searchState ->
-                    ( { model | search = Just { searchState | results = Loadable Nothing } }
-                    , Cmd.batch
-                        [ Nav.pushUrl model.key ("/?q=" ++ Url.percentEncode searchState.query)
-                        , searchCmd searchState.query
-                        ]
+                    let
+                        ( results, cmd ) =
+                            startSearch searchState.query
+                    in
+                    ( { model | search = Just { searchState | results = results } }
+                    , Cmd.batch [ Nav.pushUrl model.key ("/?q=" ++ Url.percentEncode searchState.query), cmd ]
                     )
 
                 Nothing ->
@@ -398,22 +382,13 @@ update msg model =
                     let
                         enrichedEpisodes =
                             Dict.map (\_ ep -> enrichEpisodeWith channel ep) feed.episodes
-
-                        -- Add most recent 3 episodes to queue (enriched)
-                        recentEpisodes =
-                            enrichedEpisodes
-                                |> Dict.values
-                                |> List.sortBy .index
-                                |> List.take 3
-                                |> List.map (\ep -> ( ep.id, ep ))
-                                |> Dict.fromList
                     in
                     withLibrary
                         (\lib ->
                             { lib
                                 | channels = Dict.insert channelId channel lib.channels
                                 , episodes = Dict.insert channelId enrichedEpisodes lib.episodes
-                                , queue = Dict.union recentEpisodes lib.queue
+                                , queue = Dict.union (recentThree enrichedEpisodes) lib.queue
                             }
                         )
                         model
@@ -448,21 +423,13 @@ update msg model =
             let
                 enrichedEpisodes =
                     Dict.map (\_ ep -> enrichEpisodeWith channel ep) feed.episodes
-
-                recentEpisodes =
-                    enrichedEpisodes
-                        |> Dict.values
-                        |> List.sortBy .index
-                        |> List.take 3
-                        |> List.map (\ep -> ( ep.id, ep ))
-                        |> Dict.fromList
             in
             withLibrary
                 (\lib ->
                     if Dict.member rss lib.channels then
                         { lib
                             | episodes = Dict.insert rss enrichedEpisodes lib.episodes
-                            , queue = Dict.union recentEpisodes lib.queue
+                            , queue = Dict.union (recentThree enrichedEpisodes) lib.queue
                         }
 
                     else
@@ -506,7 +473,7 @@ update msg model =
                 (\lib -> { lib | watched = Set.insert episodeId lib.watched })
                 model
 
-        SearchUrlFetched query normalized result ->
+        SearchUrlFetched query rssUrl result ->
             case model.search of
                 Just searchState ->
                     if searchState.query == query then
@@ -521,7 +488,7 @@ update msg model =
                                                         |> Result.map
                                                             (\feed ->
                                                                 -- An RSS 2.0 <channel><link> is the website, not the feed, so the card takes the fetched URL, as FeedFetched does.
-                                                                [ (\c -> { c | rss = Url.fromString normalized |> Maybe.withDefault c.rss }) feed.channel ]
+                                                                [ (\c -> { c | rss = rssUrl }) feed.channel ]
                                                             )
                                                     )
                                                 )
@@ -537,27 +504,10 @@ update msg model =
                     ( model, Cmd.none )
 
         FeaturedFetched (Ok channels) ->
-            case model.library of
-                Loadable (Just (Ok lib)) ->
-                    let
-                        newLib =
-                            { lib | featured = channels }
-                    in
-                    ( { model
-                        | featured = Loadable (Just (Ok channels))
-                        , library = Loadable (Just (Ok newLib))
-                      }
-                    , Cmd.batch
-                        [ librarySaving (libraryEncoder newLib)
-                        , Task.perform MaybeRefreshDiscover Time.now
-                        ]
-                    )
+            ( model, Task.perform (MaybeRefreshDiscover channels) Time.now )
 
-                _ ->
-                    ( { model | featured = Loadable (Just (Ok channels)) }, Cmd.none )
-
-        FeaturedFetched (Err err) ->
-            ( { model | featured = Loadable (Just (Err (httpErrorToString err))) }, Cmd.none )
+        FeaturedFetched (Err _) ->
+            ( model, Cmd.none )
 
         DiscoverFeedFetched rss result ->
             case ( model.discoverPending, model.library ) of
@@ -608,9 +558,9 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        MaybeRefreshDiscover now ->
-            case ( model.library, model.featured ) of
-                ( Loadable (Just (Ok lib)), Loadable (Just (Ok channels)) ) ->
+        MaybeRefreshDiscover channels now ->
+            case model.library of
+                Loadable (Just (Ok lib)) ->
                     let
                         nowMs =
                             Time.posixToMillis now
@@ -725,32 +675,7 @@ update msg model =
                         updatedLib =
                             case result of
                                 Ok feed ->
-                                    let
-                                        enrichedFeedEpisodes =
-                                            Dict.map (\_ ep -> enrichEpisodeWith feed.channel ep) feed.episodes
-
-                                        existingEpisodes =
-                                            Dict.get rss lib.episodes
-                                                |> Maybe.withDefault Dict.empty
-
-                                        -- Find new episodes: in feed but not in stored episodes and not watched
-                                        newEpisodes =
-                                            enrichedFeedEpisodes
-                                                |> Dict.filter
-                                                    (\epId _ ->
-                                                        not (Dict.member epId existingEpisodes)
-                                                            && not (Set.member epId lib.watched)
-                                                    )
-                                    in
-                                    -- A late response for a channel unsubscribed mid-refresh must not bring its episodes back.
-                                    if Dict.member rss lib.channels then
-                                        { lib
-                                            | episodes = Dict.insert rss enrichedFeedEpisodes lib.episodes
-                                            , queue = Dict.union newEpisodes lib.queue
-                                        }
-
-                                    else
-                                        lib
+                                    refreshChannel rss feed lib
 
                                 Err _ ->
                                     lib
@@ -778,11 +703,11 @@ update msg model =
         NoOp ->
             ( model, Cmd.none )
 
-        ChannelRetrying rss ->
+        ChannelRetrying ->
             case model.channel of
                 Just ( rssUrl, _ ) ->
                     ( { model | channel = Just ( rssUrl, Loadable Nothing ) }
-                    , fetchFeed rss (FeedFetched rss Nothing)
+                    , fetchFeed (Url.toString rssUrl) (FeedFetched rssUrl model.episode)
                     )
 
                 Nothing ->
@@ -807,6 +732,51 @@ update msg model =
 
                 _ ->
                     ( model, Cmd.none )
+
+
+refreshChannel : String -> Feed -> Library -> Library
+refreshChannel rss feed lib =
+    let
+        enrichedFeedEpisodes =
+            Dict.map (\_ ep -> enrichEpisodeWith feed.channel ep) feed.episodes
+
+        existingEpisodes =
+            Dict.get rss lib.episodes
+                |> Maybe.withDefault Dict.empty
+
+        -- Find new episodes: in feed but not in stored episodes and not watched.
+        -- A channel with no stored episodes (its first fetch failed, or the page closed before it landed) gets the first fetch's 3, not its whole back catalog.
+        newEpisodes =
+            if Dict.isEmpty existingEpisodes then
+                recentThree enrichedFeedEpisodes
+
+            else
+                enrichedFeedEpisodes
+                    |> Dict.filter
+                        (\epId _ ->
+                            not (Dict.member epId existingEpisodes)
+                                && not (Set.member epId lib.watched)
+                        )
+    in
+    -- A late response for a channel unsubscribed mid-refresh must not bring its episodes back.
+    if Dict.member rss lib.channels then
+        { lib
+            | episodes = Dict.insert rss enrichedFeedEpisodes lib.episodes
+            , queue = Dict.union newEpisodes lib.queue
+        }
+
+    else
+        lib
+
+
+recentThree : Dict String Episode -> Dict String Episode
+recentThree episodes =
+    episodes
+        |> Dict.values
+        |> List.sortBy .index
+        |> List.take 3
+        |> List.map (\ep -> ( ep.id, ep ))
+        |> Dict.fromList
 
 
 
@@ -846,7 +816,7 @@ route url modelIn =
                     else
                         Nothing
                 , playerError =
-                    if modelIn.playerError /= Nothing && modelIn.episode /= episodeId then
+                    if modelIn.episode /= episodeId then
                         Nothing
 
                     else
@@ -925,16 +895,14 @@ route url modelIn =
         -- My Feed: /
         ( "/", Nothing, _ ) ->
             let
+                -- NOTE: Keep the snapshot while the URL stays on My Feed, so an episode that plays stays on the grid and in j/k order. Every other route clears it, so the next visit takes a new one. Alternative: take a new snapshot on each URL change. It drops the playing episode, because recordPlayback marks it watched.
                 snapshot =
-                    case isLoaded model.library of
-                        Just lib ->
-                            lib.queue
-                                |> Dict.values
-                                |> List.filter (\ep -> not (Set.member ep.id lib.watched))
-                                |> Just
+                    case model.feedSnapshot of
+                        Just _ ->
+                            model.feedSnapshot
 
                         Nothing ->
-                            Nothing
+                            isLoaded model.library |> Maybe.map (myFeedEpisodes Nothing model.refreshing)
             in
             ( { model
                 | search = Nothing
@@ -948,6 +916,9 @@ route url modelIn =
         -- Channel view: /{rss}
         _ ->
             let
+                channelModel =
+                    { model | feedSnapshot = Nothing }
+
                 rssEncoded =
                     String.dropLeft 1 url.path
 
@@ -959,13 +930,13 @@ route url modelIn =
                 Just ( currentRss, _ ) ->
                     -- Same channel, just update episode
                     if Url.toString currentRss == rss then
-                        ( { model | episode = episodeId }, Cmd.none )
+                        ( { channelModel | episode = episodeId }, Cmd.none )
 
                     else
-                        loadChannel rss episodeId model
+                        loadChannel rss episodeId channelModel
 
                 Nothing ->
-                    loadChannel rss episodeId model
+                    loadChannel rss episodeId channelModel
 
 
 loadChannel : String -> Maybe Id -> Model -> ( Model, Cmd Msg )
@@ -984,9 +955,9 @@ loadChannel rss episodeId model =
                         ( { model
                             | channel = Just ( rssUrl, Loadable Nothing )
                             , search = Nothing
-                            , episode = Nothing
+                            , episode = episodeId
                           }
-                        , fetchFeed rss (FeedFetched rss episodeId)
+                        , fetchFeed rss (FeedFetched rssUrl episodeId)
                         )
 
                     else
@@ -1002,9 +973,9 @@ loadChannel rss episodeId model =
                     ( { model
                         | channel = Just ( rssUrl, Loadable Nothing )
                         , search = Nothing
-                        , episode = Nothing
+                        , episode = episodeId
                       }
-                    , fetchFeed rss (FeedFetched rss episodeId)
+                    , fetchFeed rss (FeedFetched rssUrl episodeId)
                     )
 
         ( Nothing, _ ) ->
@@ -1243,7 +1214,7 @@ viewBody model =
                         [ div [ class "loading" ] [] ]
 
                     Loadable (Just (Err err)) ->
-                        [ viewError (Just (ChannelRetrying (Url.toString rss))) err ]
+                        [ viewError (Just ChannelRetrying) err ]
                 )
 
         ( Nothing, Nothing ) ->
@@ -1252,25 +1223,7 @@ viewBody model =
                     (\lib ->
                         let
                             episodesToShow =
-                                case model.feedSnapshot of
-                                    Just snap ->
-                                        let
-                                            snapIds =
-                                                snap |> List.map .id |> Set.fromList
-
-                                            newQueueItems =
-                                                if model.refreshing == Nothing then
-                                                    lib.queue
-                                                        |> Dict.values
-                                                        |> List.filter (\ep -> not (Set.member ep.id snapIds) && not (Set.member ep.id lib.watched))
-
-                                                else
-                                                    []
-                                        in
-                                        newQueueItems ++ snap
-
-                                    Nothing ->
-                                        lib.queue |> Dict.values |> List.filter (\ep -> not (Set.member ep.id lib.watched))
+                                myFeedEpisodes model.feedSnapshot model.refreshing lib
 
                             subscribed =
                                 lib.channels |> Dict.keys |> Set.fromList
@@ -1282,7 +1235,6 @@ viewBody model =
                                             not (Set.member d.episode.id lib.watched)
                                                 && not (Dict.member d.episode.id lib.queue)
                                                 && not (Set.member (Url.toString d.rss) subscribed)
-                                                && not (isLikelyShort d.episode)
                                         )
                                     |> List.take (max 0 (30 - List.length episodesToShow))
 
@@ -1835,21 +1787,24 @@ fetchFeed rss toMsg =
 -- HELPERS
 
 
-searchCmd : String -> Cmd Msg
-searchCmd query =
+startSearch : String -> ( Loadable (List Channel), Cmd Msg )
+startSearch query =
     if
         not (String.startsWith "tag:" query)
             && not (String.contains " " query)
             && (String.contains "://" query || String.startsWith "www." query)
     then
-        let
-            normalized =
-                normalizeFeedUrl query
-        in
-        fetchFeed normalized (SearchUrlFetched query normalized)
+        case Url.fromString (normalizeFeedUrl query) of
+            Just rssUrl ->
+                ( Loadable Nothing, fetchFeed (Url.toString rssUrl) (SearchUrlFetched query rssUrl) )
+
+            Nothing ->
+                ( Loadable (Just (Err ("Expected a feed URL like https://example.com/feed.xml, received " ++ quoted query ++ ". Fix the URL, or search by name.")))
+                , Cmd.none
+                )
 
     else
-        searchChannels query (ChannelsFetched query)
+        ( Loadable Nothing, searchChannels query (ChannelsFetched query) )
 
 
 searchChannels : String -> (Result Http.Error (List Channel) -> Msg) -> Cmd Msg
@@ -2026,8 +1981,31 @@ withLibrary fn model =
             ( model, Cmd.none )
 
 
-navigableEpisodeIds : Maybe ( Url, Loadable Feed ) -> Maybe SearchState -> Loadable Library -> ( List Id, Maybe Url )
-navigableEpisodeIds maybeChannel maybeSearch libraryL =
+myFeedEpisodes : Maybe (List Episode) -> Maybe (Set String) -> Library -> List Episode
+myFeedEpisodes feedSnapshot refreshing lib =
+    case feedSnapshot of
+        Just snap ->
+            let
+                snapIds =
+                    snap |> List.map .id |> Set.fromList
+
+                newQueueItems =
+                    if refreshing == Nothing then
+                        lib.queue
+                            |> Dict.values
+                            |> List.filter (\ep -> not (Set.member ep.id snapIds) && not (Set.member ep.id lib.watched))
+
+                    else
+                        []
+            in
+            newQueueItems ++ snap
+
+        Nothing ->
+            lib.queue |> Dict.values |> List.filter (\ep -> not (Set.member ep.id lib.watched))
+
+
+navigableEpisodeIds : Maybe ( Url, Loadable Feed ) -> Maybe SearchState -> Maybe (List Episode) -> Maybe (Set String) -> Loadable Library -> ( List Id, Maybe Url )
+navigableEpisodeIds maybeChannel maybeSearch feedSnapshot refreshing libraryL =
     case maybeChannel of
         Just ( rssUrl, Loadable (Just (Ok feed)) ) ->
             ( feed.episodes |> Dict.values |> List.sortBy .index |> List.map .id, Just rssUrl )
@@ -2035,12 +2013,7 @@ navigableEpisodeIds maybeChannel maybeSearch libraryL =
         Nothing ->
             case ( maybeSearch, libraryL ) of
                 ( Nothing, Loadable (Just (Ok lib)) ) ->
-                    ( lib.queue
-                        |> Dict.values
-                        |> List.filter (\ep -> not (Set.member ep.id lib.watched))
-                        |> List.map .id
-                    , Nothing
-                    )
+                    ( myFeedEpisodes feedSnapshot refreshing lib |> List.map .id, Nothing )
 
                 _ ->
                     ( [], Nothing )
@@ -2053,7 +2026,7 @@ stepEpisode : Int -> Model -> ( Model, Cmd Msg )
 stepEpisode delta model =
     let
         ( ids, maybeRss ) =
-            navigableEpisodeIds model.channel model.search model.library
+            navigableEpisodeIds model.channel model.search model.feedSnapshot model.refreshing model.library
     in
     if List.isEmpty ids || (delta < 0 && model.episode == Nothing) then
         ( model, Cmd.none )
@@ -2112,7 +2085,6 @@ libraryDecoder =
         |> D.optional "queue" (D.dict episodeDecoder) Dict.empty
         |> D.optional "watched" (D.list D.string |> D.map Set.fromList) Set.empty
         |> D.optional "watchHistory" (D.list episodeDecoder) []
-        |> D.optional "featured" (D.list channelDecoder) []
         |> D.optional "discover" (D.list discoverEpisodeDecoder) []
         |> D.optional "discoverAt" (D.maybe D.int) Nothing
 
@@ -2198,7 +2170,6 @@ libraryEncoder lib =
         , ( "queue", E.dict identity episodeEncoder lib.queue )
         , ( "watched", lib.watched |> Set.toList |> E.list E.string )
         , ( "watchHistory", lib.watchHistory |> E.list episodeEncoder )
-        , ( "featured", E.list channelEncoder lib.featured )
         , ( "discover", E.list discoverEpisodeEncoder lib.discover )
         , ( "discoverAt", encodeMaybe E.int lib.discoverAt )
         ]
