@@ -73,8 +73,8 @@ unfeature a channel, remove it from `priority`. `scripts/lectures.json` holds cu
 
 ## tui
 
-The TUI browses `tag:featured` and plays episodes with `mpv`, which must be on PATH. It reads `/episodes/{url}`, the first 50 episodes of
-the feed as JSON, parsed by `functions/_shared/rss.ts`.
+The TUI browses `tag:featured` and plays episodes with `mpv`, which must be on PATH. It reads `/episodes/{url}`, which gives the first 50
+episodes of the feed as JSON. `functions/_shared/rss.ts` parses the feed.
 
 ```bash
 cd tui && go run .

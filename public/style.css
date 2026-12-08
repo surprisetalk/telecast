@@ -276,8 +276,7 @@ a.tag {
 }
 
 a.tag:hover {
-  color: #000;
-  background: #fff;
+  color: #fff;
   border-color: #fff;
   text-decoration: none;
 }

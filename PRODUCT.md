@@ -41,4 +41,5 @@ space.
 ## Accessibility & Inclusion
 
 Primary text on black is 21:1. Secondary text (#999) on black is 7.4:1. Each button and input has a 44px tap target. Keyboard focus shows a
-2px white outline. Under `prefers-reduced-motion`, the spinner and the thumb retry pulse stop.
+2px white outline. Under `prefers-reduced-motion`, the spinner and the thumb retry pulse stop. Suggested cards in My Feed dim to 80%
+opacity, so their secondary text is 4.9:1.

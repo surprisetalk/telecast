@@ -36,7 +36,7 @@ production in under 1 s: each probe gets 800 ms, and a slow check reads a result
 
 Telecasts is a podcast/video feed aggregator with:
 
-- **Frontend** (`src/Main.elm`): Elm 0.19.1 SPA. The library loads from localStorage as flags and saves through one port.
+- **Frontend** (`src/Main.elm`): Elm 0.19.1 SPA.
 - **Backend** (`server.ts`, handlers in `functions/`, the proxies' memory budget in `functions/_shared/budget.ts`): `deno serve`, with feed
   and thumb caches on disk in `cache/`
 - **Database**: PostgreSQL (schema in `db.sql`)
@@ -58,7 +58,8 @@ Telecasts is a podcast/video feed aggregator with:
 ### Data Flow
 
 1. The user subscribes to an RSS URL. The `librarySaving` port stores it in localStorage.
-2. Frontend requests `/proxy/rss/{url}` → `server.ts` fetches/caches the feed and upserts the channel to PostgreSQL
+2. The frontend requests `/proxy/rss/{url}`. `functions/proxy/rss/[[path]].ts` fetches and caches the feed, and upserts the channel to
+   PostgreSQL.
 3. The frontend shows episodes in a grid and tracks playback in the client.
 
 ### Caches and limits

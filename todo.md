@@ -6,9 +6,6 @@
 
 ## Blocked on you
 
-- [ ] You see the app icon in white on black, like the favicon, when you install the app.
-  1. Redraw `public/icon-192.png`, `public/icon-512.png`, and `public/apple-touch-icon.png`: they still carry the old amber on warm black.
-  2. Keep each size, because `server.test.ts` checks the sizes that `manifest.json` declares.
 - [ ] Each lecture is transcribed and searchable.
   - Parked: Taylor decides how whisper.cpp shares pc's GPU with llama.cpp: a nightly window that stops llama.cpp, or CPU only.
   1. Download audio with yt-dlp and run whisper.cpp on pc's GPU. Store text in a `transcript` table with a tsvector. Blocked: a run of days
