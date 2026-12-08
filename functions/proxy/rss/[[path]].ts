@@ -97,8 +97,9 @@ export async function handleRssProxy(
       { status: 500 },
     );
   }
-  // The channel table needs rss and title, and a feed without <link> or <title> parses to null for them.
-  for (const [column, element] of [["rss", "<link>"], ["title", "<title>"]] as const) {
+  // channel_id comes from <link>, and the channel table needs title. A feed without an https <link> or a <title> parses to null for
+  // website or title. Without this check, every link-less feed shares one channel_id.
+  for (const [column, element] of [["website", "<link>"], ["title", "<title>"]] as const) {
     if (!channel[column]) {
       return new Response(
         `Expected feed at ${rssUrl} (raw input: ${rawUrl}) to have a channel ${element}, received none. Fix the feed, or skip this URL.`,

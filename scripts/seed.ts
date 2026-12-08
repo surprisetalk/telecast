@@ -128,12 +128,10 @@ export async function seedChannel(
     return { link, feed, status: `parse: ${(e as Error).message}` };
   }
   if (!channel.title) return { link, feed, channelId: channel.channel_id, status: "no-title-skip" };
-  if (!channel.rss || !/^https:\/\//i.test(channel.rss)) {
-    return { link, feed, channelId: channel.channel_id, status: "no-rss-skip" };
+  if (!channel.website) {
+    return { link, feed, channelId: channel.channel_id, status: "no-link-skip" };
   }
 
-  // parse() sets rss to the page link, but refresh must fetch the feed.
-  channel.rss = feed;
   const merged = [...new Set([...(channel.tags ?? []), ...tags])];
   channel.tags = merged.length ? merged : null;
 

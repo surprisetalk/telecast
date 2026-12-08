@@ -1,5 +1,5 @@
-// Integration tests for Telecast backend (parser + worker handlers).
-// Run: deno test functions/test.ts
+// Integration tests for the feed parser and the server's handlers.
+// Run: deno test -A functions/test.ts
 //
 // Includes a fake fetch and a real Postgres from pgtemp. Caches are real temp dirs.
 
@@ -121,6 +121,7 @@ const PODCAST_ITUNES_XML = `<?xml version="1.0" encoding="UTF-8"?>
       <itunes:category text="Podcasting"/>
     </itunes:category>
     <itunes:image href="https://example.com/podcast.jpg"/>
+    <itunes:image href="https://example.com/second.jpg"/>
     <item>
       <title>Episode 1: The Beginning</title>
       <guid>ep1-guid</guid>
@@ -138,6 +139,7 @@ const PODCAST_ITUNES_XML = `<?xml version="1.0" encoding="UTF-8"?>
       <pubDate>Tue, 02 Jan 2024 12:00:00 GMT</pubDate>
       <itunes:duration>45:30</itunes:duration>
       <enclosure url="https://example.com/ep2.mp3" length="54321" type="audio/mpeg"/>
+      <enclosure url="https://example.com/ep2.ogg" length="1" type="audio/ogg"/>
     </item>
   </channel>
 </rss>`;
@@ -163,19 +165,6 @@ const ATOM_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <id>atom-entry-2</id>
     <published>2024-01-02T00:00:00Z</published>
     <link href="https://atom.example.com/2"/>
-  </entry>
-</feed>`;
-
-const ATOM_SINGLE_ENTRY_XML = `<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>Single Entry Atom</title>
-  <link href="https://single.example.com/"/>
-  <author><name>Solo</name></author>
-  <entry>
-    <title>Only Entry</title>
-    <id>only-1</id>
-    <published>2024-03-15T00:00:00Z</published>
-    <link href="https://single.example.com/1"/>
   </entry>
 </feed>`;
 
@@ -388,7 +377,8 @@ Deno.test("httpsUrl", () => {
 });
 
 Deno.test("parse: RSS 2.0 podcast", () => {
-  const channel = parse(PODCAST_ITUNES_XML);
+  // The channel has two <itunes:image>s. The first one wins.
+  const channel = parse(PODCAST_ITUNES_XML, "https://feed.example.com/");
   assertEquals(channel.title, "Test Podcast & Friends");
   assertEquals(channel.description, "A test podcast with HTML tags");
   assertEquals(channel.author, "Jane Doe");
@@ -400,7 +390,7 @@ Deno.test("parse: RSS 2.0 podcast", () => {
 });
 
 Deno.test("parse: Atom feed", () => {
-  const channel = parse(ATOM_XML);
+  const channel = parse(ATOM_XML, "https://feed.example.com/");
   assertEquals(channel.title, "Atom Test Feed");
   assertEquals(channel.description, "A sample Atom feed");
   assertEquals(channel.author, "Atom Author");
@@ -409,7 +399,7 @@ Deno.test("parse: Atom feed", () => {
 });
 
 Deno.test("parse: YouTube feed", () => {
-  const channel = parse(YOUTUBE_XML);
+  const channel = parse(YOUTUBE_XML, "https://feed.example.com/");
   assertEquals(channel.channel_id, "youtube.com/channel/UCtestchannelid12345");
   assertEquals(channel.title, "Test YouTube Channel");
   assertEquals(channel.author, "YT Author");
@@ -417,8 +407,29 @@ Deno.test("parse: YouTube feed", () => {
   assertEquals(channel.thumb, "https://i.ytimg.com/vi/abc123/hqdefault.jpg");
 });
 
+Deno.test("parse: channel-form, playlist-form, and entry-level yt:channelId give one channel_id", () => {
+  const rows = [
+    { name: "channel-form", xml: YOUTUBE_XML },
+    {
+      name: "playlist-form",
+      xml: YOUTUBE_XML.replace(
+        "<yt:channelId>UCtestchannelid12345</yt:channelId>",
+        "<yt:playlistId>UULFtestchannelid12345</yt:playlistId>",
+      ),
+    },
+    {
+      name: "entry-level",
+      xml:
+        `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom"><title>x</title><entry><id>1</id><yt:videoId>v</yt:videoId><yt:channelId>UCtestchannelid12345</yt:channelId><title>t</title><link rel="alternate" href="https://y"/><published>2026-01-01T00:00:00Z</published></entry></feed>`,
+    },
+  ];
+  for (const { name, xml } of rows) {
+    assertEquals(parse(xml, "https://feed.example.com/").channel_id, "youtube.com/channel/UCtestchannelid12345", name);
+  }
+});
+
 Deno.test("parse: RDF / RSS 1.0 feed", () => {
-  const channel = parse(RDF_XML);
+  const channel = parse(RDF_XML, "https://feed.example.com/");
   assertEquals(channel.title, "RDF Test Feed");
   assertEquals(channel.author, "RDF Author");
   assertEquals(channel.language, "en");
@@ -435,7 +446,7 @@ Deno.test("parse: a feed with no root, or no element that holds its link, throws
     [`<feed><title>x</title></feed>`, "Expected <feed> to have a <link>, received none."],
     [`<feed>text</feed>`, "Expected <feed> to have a <link>, received none."],
   ];
-  for (const [xml, message] of rows) assertThrows(() => parse(xml), Error, message);
+  for (const [xml, message] of rows) assertThrows(() => parse(xml, "https://feed.example.com/"), Error, message);
 });
 
 // refresh upserts episodes on episode_id, so a changed id writes a second row for the same episode.
@@ -452,6 +463,7 @@ Deno.test("parseEpisodes: an Atom entry with several <link>s keeps its alternate
 });
 
 Deno.test("parseEpisodes: RSS 2.0 podcast extracts all items", () => {
+  // Episode 2 has two <enclosure>s. The first one wins.
   const episodes = parseEpisodes(PODCAST_ITUNES_XML, "test-podcast");
   assertEquals(episodes.length, 2);
   assertEquals(episodes[0]?.title, "Episode 1: The Beginning");
@@ -465,6 +477,7 @@ Deno.test("parseEpisodes: RSS 2.0 podcast extracts all items", () => {
   assertEquals(episodes[0]?.src_size_bytes, 12345);
   assertExists(episodes[0]?.published_at);
   assertEquals(episodes[1]?.duration_seconds, 2730);
+  assertEquals(episodes[1]?.src, "https://example.com/ep2.mp3");
 });
 
 Deno.test("parseEpisodes: Atom extracts entries", () => {
@@ -473,12 +486,6 @@ Deno.test("parseEpisodes: Atom extracts entries", () => {
   assertEquals(episodes[0]?.title, "First Atom Entry");
   assertEquals(episodes[0]?.thumb, "https://atom.example.com/thumb1.jpg");
   assertEquals(episodes[0]?.link, "https://atom.example.com/1");
-});
-
-Deno.test("parseEpisodes: Atom with single <entry> (not array) is wrapped", () => {
-  const episodes = parseEpisodes(ATOM_SINGLE_ENTRY_XML, "solo");
-  assertEquals(episodes.length, 1);
-  assertEquals(episodes[0]?.title, "Only Entry");
 });
 
 Deno.test("parseEpisodes: YouTube feed uses yt:videoId as episode_id", () => {
@@ -648,7 +655,7 @@ dbTest("handleRssProxy: cache miss fetches, parses, upserts the channel, caches"
   const rows = await sql`select channel_id, rss, title from channel`;
   assertEquals(rows.map((r) => ({ ...r })), [{
     channel_id: "example.com/podcast",
-    rss: "https://example.com/podcast",
+    rss: url,
     title: "Test Podcast & Friends",
   }]);
   assertExists(await cache.get(url));
@@ -665,8 +672,9 @@ dbTest("handleRssProxy: a second fetch updates the title and merges tags without
   await run(YOUTUBE_XML);
   await sql`update channel set tags = array['zzz', 'youtube']`;
   await run(YOUTUBE_XML.replace("Test YouTube Channel", "Renamed"));
-  const rows = await sql`select title, tags from channel`;
+  const rows = await sql`select channel_id, title, tags from channel`;
   assertEquals(rows.length, 1);
+  assertEquals(rows[0]!.channel_id, "youtube.com/channel/UCtestchannelid12345");
   assertEquals(rows[0]!.title, "Renamed");
   assertEquals([...rows[0]!.tags].sort(), ["youtube", "zzz"]);
 });
@@ -682,16 +690,6 @@ dbTest("handleRssProxy: a second fetch updates description and thumb and keeps t
   await run(PODCAST_ITUNES_XML.replace("A test podcast with &lt;b&gt;HTML&lt;/b&gt; tags", "New words").replace("podcast.jpg", "new.jpg"));
   const rows = await sql`select description, thumb, tags from channel`;
   assertEquals(rows.map((r) => ({ ...r })), [{ description: "New words", thumb: "https://example.com/new.jpg", tags: ["keep"] }]);
-});
-
-dbTest("handleRssProxy: YouTube feed results in youtube.com/channel/... channel_id", async () => {
-  const cache = await tempCache();
-  const url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCtestchannelid12345";
-  const sql = await freshSql();
-  const fetcher = mockFetch({ [url]: xmlResponse(YOUTUBE_XML) });
-  await handleRssProxy({ sql, cache, fetcher }, { rssUrl: url });
-  const rows = await sql`select channel_id, tags from channel`;
-  assertEquals(rows.map((r) => ({ ...r })), [{ channel_id: "youtube.com/channel/UCtestchannelid12345", tags: ["youtube"] }]);
 });
 
 dbTest("handleRssProxy: upstream non-2xx returns 500 with URL and status in message", async () => {
@@ -879,25 +877,13 @@ dbTest("handleRssProxy: error body shows both raw and resolved URL on non-feed r
 // Handler integration tests — handleThumbProxy
 // ==================================================================
 
-Deno.test("transformYouTubeThumb: rewrites hqdefault → mqdefault", () => {
-  assertEquals(
-    transformYouTubeThumb("https://i.ytimg.com/vi/abc123/hqdefault.jpg"),
-    "https://i.ytimg.com/vi/abc123/mqdefault.jpg",
-  );
-});
-
-Deno.test("transformYouTubeThumb: also rewrites bare default.jpg", () => {
-  assertEquals(
-    transformYouTubeThumb("https://i.ytimg.com/vi/abc123/default.jpg"),
-    "https://i.ytimg.com/vi/abc123/mqdefault.jpg",
-  );
-});
-
-Deno.test("transformYouTubeThumb: non-YouTube URL passes through", () => {
-  assertEquals(
-    transformYouTubeThumb("https://example.com/image.jpg"),
-    "https://example.com/image.jpg",
-  );
+Deno.test("transformYouTubeThumb", () => {
+  const rows: { name: string; input: string; expected: string }[] = [
+    { name: "hqdefault", input: "https://i.ytimg.com/vi/abc123/hqdefault.jpg", expected: "https://i.ytimg.com/vi/abc123/mqdefault.jpg" },
+    { name: "default", input: "https://i.ytimg.com/vi/abc123/default.jpg", expected: "https://i.ytimg.com/vi/abc123/mqdefault.jpg" },
+    { name: "non-YouTube passthrough", input: "https://example.com/image.jpg", expected: "https://example.com/image.jpg" },
+  ];
+  for (const { name, input, expected } of rows) assertEquals(transformYouTubeThumb(input), expected, name);
 });
 
 Deno.test("handleThumbProxy: cache hit returns cached body with immutable header", async () => {

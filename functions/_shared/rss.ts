@@ -3,8 +3,7 @@ import { XMLParser } from "fast-xml-parser";
 
 export interface Channel {
   channel_id: string;
-  // null when the feed has no https <link>. The channel table needs it, so the RSS proxy and seed skip such a feed.
-  rss: string | null;
+  rss: string;
   title: string | null;
   description: string | null;
   thumb: string | null;
@@ -181,7 +180,6 @@ export function parseDuration(raw: unknown): number | null {
   if (!raw) return null;
   const str = extractText(raw);
 
-  // Handle HH:MM:SS or MM:SS format
   const parts = str.split(":").map(Number);
   if (parts.some(isNaN)) return null;
 
@@ -215,14 +213,12 @@ export function parseDate(raw: unknown): Date | null {
 const TEXT_ITEM_KEY = "function link() { [native code] }";
 
 export function generateEpisodeId(item: unknown): string {
-  // Prefer guid, then id, then link
   const raw = typeof item === "string"
     ? TEXT_ITEM_KEY
     : get(item, "guid", "#text") || get(item, "guid") || get(item, "id") || get(item, "link", "@_href") || get(item, "link") ||
       "";
   const key = typeof raw === "object" ? JSON.stringify(raw) : String(raw);
 
-  // Create a simple hash for deterministic IDs
   let hash = 0;
   for (let i = 0; i < key.length; i++) {
     hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
@@ -278,7 +274,7 @@ function episodes(xmlText: string, channelId: string): Episode[] {
 
   const items = list(get(feed, "entry") || get(xml, "rss", "channel", "item") || get(xml, "RDF", "item"));
   return items.slice(0, 50).map((item) => {
-    const enclosure = get(item, "enclosure");
+    const enclosure = list(get(item, "enclosure"))[0];
     // An Atom entry may carry several <link>s (rel=replies, rel=self). The page is the one with rel=alternate or no rel.
     const link = list(get(item, "link")).find((l) => typeof l === "string" || [undefined, "alternate"].includes(get(l, "@_rel") as string));
     const size = str(get(enclosure, "@_length"));
@@ -328,14 +324,19 @@ function channelOf(xml: unknown, root: "rss" | "RDF"): unknown {
 
 // The result goes to httpsUrl unnarrowed, so an image that is not text fails the feed.
 function findThumbnail(channel: unknown): unknown {
-  return get(channel, "image", "url") || get(channel, "itunes:image", "@_href") || get(channel, "media:thumbnail", "@_url") || null;
+  return get(channel, "image", "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
+    get(channel, "media:thumbnail", "@_url") || null;
 }
 
-export function parse(xmlText: string, sourceUrl?: string): Channel {
+export function parse(xmlText: string, sourceUrl: string): Channel {
   return fit(channel(xmlText, sourceUrl), channelChecks, "channel");
 }
 
-function channel(xmlText: string, sourceUrl?: string): Channel {
+function channel(xmlText: string, sourceUrl: string): Channel {
+  // NOTE: rss is the URL the caller fetched, upgraded to https, because refresh fetches it and db.sql accepts only https. Alternative:
+  // store sourceUrl as is. An http feed then fails the channel insert.
+  const rss = httpsUrl(sourceUrl);
+  if (!rss) throw new Error(`Expected an http or https feed URL, received ${JSON.stringify(sourceUrl)}. Pass the URL the feed came from.`);
   const xml = parseXml(xmlText);
 
   const feed = get(xml, "feed");
@@ -346,12 +347,12 @@ function channel(xmlText: string, sourceUrl?: string): Channel {
       const channelUrl = `https://www.youtube.com/channel/${ytChannelId}`;
       return {
         channel_id: `youtube.com/channel/${ytChannelId}`,
-        rss: sourceUrl || authorUri || channelUrl,
+        rss,
         title: sanitizeText(get(feed, "title")),
         description: sanitizeText(get(feed, "subtitle")),
         thumb: httpsUrl(get(list(get(feed, "entry"))[0], "media:group", "media:thumbnail", "@_url")),
         updated_at: new Date(),
-        author: sanitizeText(get(feed, "author", "name")) || null,
+        author: sanitizeText(get(feed, "author", "name")),
         language: null,
         explicit: null,
         website: authorUri || channelUrl,
@@ -368,15 +369,15 @@ function channel(xmlText: string, sourceUrl?: string): Channel {
     const link = httpsUrl(rawLink);
     return {
       channel_id: generateChannelId(rawLink),
-      rss: link,
+      rss,
       title: sanitizeText(get(feed, "title")),
       description: sanitizeText(get(feed, "subtitle") || get(feed, "description")),
       thumb: httpsUrl(get(feed, "icon") || get(feed, "logo") || get(feed, "media:thumbnail", "@_url")),
       updated_at: new Date(),
-      author: sanitizeText(get(feed, "author", "name")) || null,
+      author: sanitizeText(get(feed, "author", "name")),
       language: str(get(feed, "@_xml:lang")) || null,
       explicit: parseExplicit(get(feed, "itunes:explicit")),
-      website: link || null,
+      website: link,
       categories: parseCategories(get(feed, "itunes:category")),
       tags: null,
     };
@@ -387,13 +388,13 @@ function channel(xmlText: string, sourceUrl?: string): Channel {
     const link = httpsUrl(get(channel, "link"));
     return {
       channel_id: generateChannelId(get(channel, "link")),
-      rss: link,
+      rss,
       title: sanitizeText(get(channel, "title")),
       description: sanitizeText(get(channel, "description")),
       thumb: httpsUrl(findThumbnail(channel)),
       updated_at: new Date(),
-      author: sanitizeText(get(channel, "itunes:author")) || null,
-      language: sanitizeText(get(channel, "language")) || null,
+      author: sanitizeText(get(channel, "itunes:author")),
+      language: sanitizeText(get(channel, "language")),
       explicit: parseExplicit(get(channel, "itunes:explicit")),
       website: link,
       categories: parseCategories(get(channel, "itunes:category")),
@@ -406,13 +407,13 @@ function channel(xmlText: string, sourceUrl?: string): Channel {
     const link = httpsUrl(get(channel, "link"));
     return {
       channel_id: generateChannelId(get(channel, "link")),
-      rss: link,
+      rss,
       title: sanitizeText(get(channel, "title")),
       description: sanitizeText(get(channel, "description")),
       thumb: httpsUrl(findThumbnail(channel)),
       updated_at: new Date(),
-      author: sanitizeText(get(channel, "dc:creator")) || null,
-      language: sanitizeText(get(channel, "dc:language")) || null,
+      author: sanitizeText(get(channel, "dc:creator")),
+      language: sanitizeText(get(channel, "dc:language")),
       explicit: null,
       website: link,
       categories: null,

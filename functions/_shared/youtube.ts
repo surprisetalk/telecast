@@ -11,12 +11,8 @@ export async function preferUulfFeedUrl(ucId: string, fetcher: typeof fetch): Pr
 }
 
 export async function resolveYoutubeFeedUrl(rawUrl: string, fetcher: typeof fetch): Promise<{ url: string } | { error: string }> {
-  let u: URL;
-  try {
-    u = new URL(rawUrl);
-  } catch {
-    return { url: rawUrl };
-  }
+  const u = URL.parse(rawUrl);
+  if (!u) return { url: rawUrl };
   if (!/(^|\.)youtube\.com$/.test(u.hostname)) return { url: rawUrl };
   if (u.pathname.startsWith("/feeds/")) {
     const cid = u.searchParams.get("channel_id");
@@ -65,7 +61,7 @@ export async function resolveYoutubeFeedUrl(rawUrl: string, fetcher: typeof fetc
     const snippet = html.slice(0, 200).replace(/\s+/g, " ").trim();
     return {
       error:
-        `Could not extract channelId from ${pageUrl} (HTML ${html.length} bytes). Tried 6 patterns including "channelId":"UC...", canonical link, /channel/UC... sweep. First 200 chars: ${snippet}`,
+        `Could not extract channelId from ${pageUrl} (HTML ${html.length} bytes). Tried ${patterns.length} patterns including "channelId":"UC...", canonical link, /channel/UC... sweep. First 200 chars: ${snippet}`,
     };
   }
   return { url: await preferUulfFeedUrl(id, fetcher) };
