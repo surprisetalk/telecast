@@ -300,9 +300,10 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
 
     let channelInfo: Channel;
     let episodes: Episode[];
+    let fetchUrl = channel.rss;
     try {
       const yt = channel.rss.match(/^https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[\w-]+)$/);
-      const fetchUrl = yt ? await preferUulfFeedUrl(yt[1]!, fetcher) : channel.rss;
+      if (yt) fetchUrl = await preferUulfFeedUrl(yt[1]!, fetcher);
       const res = await fetcher(fetchUrl, {
         headers: { "User-Agent": "Telecasts/1.0" },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -322,7 +323,9 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
       episodes = [...new Map(parseEpisodes(text, channel.channel_id).map((e) => [e.episode_id, e])).values()];
     } catch (e) {
       const name = (e as Error).name;
-      const msg = name === "AbortError" || name === "TimeoutError" ? "Request timed out" : (e as Error).message;
+      const msg = name === "AbortError" || name === "TimeoutError"
+        ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}`
+        : (e as Error).message;
       failures.push({ channel, msg, http: false });
       console.log(`[${index}/${total}] ✗ ${shortUrl} → ${msg}`);
       return;

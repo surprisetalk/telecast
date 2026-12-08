@@ -213,7 +213,8 @@ async function main() {
   const tally: Record<string, number> = {};
   await pool(unique, CONCURRENCY, async (link) => {
     const r = await seedChannel(sql, link, lectures.has(link) ? ["lectures"] : []);
-    tally[r.status.split(":")[0]!] = (tally[r.status.split(":")[0]!] ?? 0) + 1;
+    const k = r.status.split(":")[0]!;
+    tally[k] = (tally[k] ?? 0) + 1;
     console.log(`  [${r.status}] ${r.link}${r.feed && r.feed !== r.link ? ` → ${r.feed}` : ""}`);
   });
 
@@ -221,7 +222,11 @@ async function main() {
   if (sql) await sql.end();
 
   if (!dryRun && (tally["inserted"] ?? 0) + (tally["exists"] ?? 0) === 0) {
-    console.error("Processed channels but none reached the DB (every insert failed — check DATABASE_URL / connectivity).");
+    console.error(
+      `seed.ts: expected at least one channel inserted or already present, received ${
+        JSON.stringify(tally)
+      }. Read the statuses above: resolve-error and feed HTTP point at YouTube or a source, insert-error points at the database.`,
+    );
     Deno.exit(1);
   }
 }

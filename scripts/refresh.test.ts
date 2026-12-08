@@ -7,8 +7,11 @@ import { type Due, refreshChannels } from "./refresh.ts";
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>Good</title><link>https://good.example.org/</link>
 <item><title>One</title><guid>g1</guid><enclosure url="https://good.example.org/1.mp3" type="audio/mpeg" length="1"/></item></channel></rss>`;
 
-const ytRss = (i: number) => `https://www.youtube.com/feeds/videos.xml?channel_id=UC${String(i).padStart(22, "0")}`;
-const ytRows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `yt${i}`, rss: ytRss(i) }));
+const ytRows = (n: number) =>
+  Array.from(
+    { length: n },
+    (_, i) => ({ id: `yt${i}`, rss: `https://www.youtube.com/feeds/videos.xml?channel_id=UC${String(i).padStart(22, "0")}` }),
+  );
 
 Deno.test("refreshChannels", async (t) => {
   await using pg = await pgtemp({

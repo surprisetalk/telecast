@@ -1,7 +1,6 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { pgtemp } from "@surprisetalk/pgtemp";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import db from "postgres";
 import { MAX_FEED_MB, parse, parseEpisodes } from "../functions/_shared/rss.ts";
 import {
   extractYoutubeLinks,
@@ -118,7 +117,7 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
   const xml = await fixture("archive-oldtimeradio.xml");
   const realFetch = globalThis.fetch;
   globalThis.fetch = () => Promise.resolve(new Response(xml));
-  const sql = db(pg.url, { prepare: false, onnotice: () => {} });
+  const sql = pg.sql;
   try {
     const row = () => sql`select rss, tags from channel`;
     assertEquals((await seedChannel(sql, feed, [])).status, "inserted");
@@ -131,7 +130,6 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
     assertEquals((await row())[0]!.tags, ["lectures"]);
   } finally {
     globalThis.fetch = realFetch;
-    await sql.end();
   }
 });
 

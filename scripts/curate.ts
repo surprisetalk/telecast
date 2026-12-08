@@ -17,14 +17,20 @@ export function selectFeatured(c: Curation, known: Set<string>): string[] {
 export function parseCuration(text: string): Curation {
   const raw = JSON.parse(text);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new Error(`curation.json: expected an object {"priority": [...]}, got ${text}`);
+    throw new Error(
+      `curation.json: expected an object {"priority": [...]}, got ${text}. Make curation.json a JSON object with one key, "priority".`,
+    );
   }
   for (const k of Object.keys(raw)) {
     if (k !== "priority") throw new Error(`curation.json: unknown key "${k}"; expected only "priority". Remove it.`);
   }
   const p: unknown = raw.priority;
   if (!Array.isArray(p) || p.some((x) => typeof x !== "string")) {
-    throw new Error(`curation.json: priority must be string[], got ${JSON.stringify(p)}`);
+    throw new Error(
+      `curation.json: expected priority to be an array of channel_id strings, received ${
+        JSON.stringify(p)
+      }. Make each entry a channel_id string.`,
+    );
   }
   return { priority: p };
 }
