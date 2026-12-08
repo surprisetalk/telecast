@@ -16,11 +16,11 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 64px;
 }
 
 body {
   font-family: system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  font-size: 1rem;
   line-height: 1.5;
   color: #fff;
   background: #000;
@@ -30,7 +30,6 @@ body {
 h1,
 h2,
 h3 {
-  font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;
   text-wrap: balance;
@@ -93,11 +92,7 @@ input {
   font: inherit;
   color: #fff;
   background: #000;
-  border: 1px solid #333;
-}
-
-input:focus {
-  border-color: #fff;
+  border: 1px solid #999;
 }
 
 input::placeholder {
@@ -194,7 +189,6 @@ a.header-action {
   display: block;
   max-height: 74vh;
   aspect-ratio: 16 / 9;
-  background: #000;
   border: none;
 }
 
@@ -518,11 +512,7 @@ button.card-action {
 }
 
 .empty-state {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3ch;
+  align-content: center;
   min-height: 180px;
   padding: 2rem;
   text-align: center;
