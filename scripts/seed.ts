@@ -31,8 +31,8 @@ export function linksFromHnHits(hits: unknown): string[] {
   return out;
 }
 
-// Lectures are a curated, trusted list of https URLs, taken verbatim. A YouTube channel URL resolves to its feed later. db.sql accepts
-// only https feeds, so a bad entry fails the run instead of a silent drop.
+// Lectures are a curated, trusted list of https URLs, taken verbatim. A YouTube channel URL resolves to its feed later. A bad entry
+// fails the run instead of a silent drop.
 export function linksFromLectures(json: unknown): string[] {
   if (!Array.isArray(json)) {
     throw new Error(`lectures.json: expected an array of https URLs, received ${JSON.stringify(json)}. Make the file a JSON array.`);

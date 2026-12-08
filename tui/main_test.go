@@ -95,7 +95,7 @@ func chs(titles ...string) channelsMsg {
 // A late answer for a feed the user left must not touch the channel list.
 func TestStaleFeed(t *testing.T) {
 	var tm tea.Model = model{}
-	tm, _ = tm.Update(chs("a", "b"))
+	tm, _ = tm.Update(chs("a"))
 	tm, _ = tm.Update(key("enter")) // open a
 	tm, _ = tm.Update(key("esc"))
 	tm, _ = tm.Update(episodesMsg{open: 1, err: errors.New("boom")})

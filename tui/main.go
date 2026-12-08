@@ -16,8 +16,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-const baseURL = "https://telecast.company"
-
 // channel and episode are checked records. Only the fetch loops build them, after cleanTitle and isHTTP pass.
 type channel struct{ Title, RSS string }
 
@@ -82,7 +80,9 @@ type episodesMsg struct {
 }
 type playedMsg struct{ err error }
 
-var client = &http.Client{Timeout: 15 * time.Second}
+// NOTE: Wait 30 s, longer than the server's 15 s feed fetch timeout plus its budget waits, so a slow feed shows the server's timeout
+// error. Alternative: 15 s. The TUI then cuts first and blames the network.
+var client = &http.Client{Timeout: 30 * time.Second}
 
 func get(u string) ([]byte, error) {
 	res, err := client.Get(u)
@@ -274,7 +274,7 @@ func (m model) View() string {
 }
 
 func main() {
-	m := model{base: baseURL, exec: tea.ExecProcess}
+	m := model{base: "https://telecast.company", exec: tea.ExecProcess}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "tui:", err)
 		os.Exit(1)
