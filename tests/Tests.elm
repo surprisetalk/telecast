@@ -238,26 +238,20 @@ parseHelpers =
                         , Err "Expected the server to answer before the timeout, received no answer. Check your connection, then retry."
                         , Ok []
                         ]
-        , test "startSearch: a URL-like query that is not a URL fails without a fetch" <|
+        , test "startSearch: a URL-like query that is not a URL fails; an empty or blank query yields no results; none sends a request" <|
             \_ ->
-                Main.startSearch "https://"
-                    |> Tuple.first
-                    |> Expect.equal (Main.Loadable (Just (Err "Expected a feed URL like https://example.com/feed.xml, received \"https://\". Fix the URL, or search by name.")))
-        , test "startSearch: an empty or blank query yields no results and sends no request" <|
-            \_ ->
-                [ "", "   " ]
+                [ "https://", "", "   " ]
                     |> List.map (Main.startSearch >> Tuple.first)
-                    |> Expect.equal [ Main.Loadable (Just (Ok [])), Main.Loadable (Just (Ok [])) ]
-        , test "parseDuration: HH:MM:SS, MM:SS, and raw seconds" <|
+                    |> Expect.equal
+                        [ Main.Loadable (Just (Err "Expected a feed URL like https://example.com/feed.xml, received \"https://\". Fix the URL, or search by name."))
+                        , Main.Loadable (Just (Ok []))
+                        , Main.Loadable (Just (Ok []))
+                        ]
+        , test "parseDuration: HH:MM:SS, MM:SS, raw seconds; empty, garbage, a bad segment, or four parts yield Nothing" <|
             \_ ->
-                [ "01:02:03", "45:30", "90" ]
+                [ "01:02:03", "45:30", "90", "", "garbage", "1:xx:30", "1:2:3:4" ]
                     |> List.map Main.parseDuration
-                    |> Expect.equal [ Just 3723, Just 2730, Just 90 ]
-        , test "parseDuration: empty, garbage, and a bad segment yield Nothing" <|
-            \_ ->
-                [ "", "garbage", "1:xx:30", "1:2:3:4" ]
-                    |> List.map Main.parseDuration
-                    |> Expect.equal [ Nothing, Nothing, Nothing, Nothing ]
+                    |> Expect.equal [ Just 3723, Just 2730, Just 90, Nothing, Nothing, Nothing, Nothing ]
         , test "episodeUrl: with rss builds an encoded channel URL, without rss returns /?e=..." <|
             \_ ->
                 [ Main.episodeUrl (Just exampleUrl) "ep1", Main.episodeUrl Nothing "ep/1" ]
@@ -286,15 +280,11 @@ navigation =
             \_ ->
                 Main.navigableEpisodeIds (Just ( exampleUrl, loadedFeed )) Nothing Nothing Nothing loadedLib
                     |> Expect.equal ( [ "feed-ep-1", "feed-ep-2" ], Just exampleUrl )
-        , test "navigableEpisodeIds: search active returns empty" <|
+        , test "navigableEpisodeIds: empty library, failed library, or active search → []" <|
             \_ ->
-                Main.navigableEpisodeIds Nothing (Just { query = "x", results = Main.Loadable Nothing }) Nothing Nothing loadedLib
-                    |> Expect.equal ( [], Nothing )
-        , test "navigableEpisodeIds: empty or failed library → []" <|
-            \_ ->
-                [ ( "empty", Ok emptyLibrary ), ( "failed", Err "x" ) ]
-                    |> List.map (Tuple.mapSecond (Main.navigableEpisodeIds Nothing Nothing Nothing Nothing))
-                    |> Expect.equal [ ( "empty", ( [], Nothing ) ), ( "failed", ( [], Nothing ) ) ]
+                [ ( Nothing, Ok emptyLibrary ), ( Nothing, Err "x" ), ( Just { query = "x", results = Main.Loadable Nothing }, loadedLib ) ]
+                    |> List.map (\( search, lib ) -> Main.navigableEpisodeIds Nothing search Nothing Nothing lib)
+                    |> Expect.equal (List.repeat 3 ( [], Nothing ))
         , test "navigableEpisodeIds: watched items are filtered out of queue" <|
             \_ ->
                 let
@@ -331,13 +321,8 @@ navigation =
                 , ( Nothing, Nothing, loadedLib )
                 , ( Just "feed-ep-1", Just ( exampleUrl, loadedFeed ), loadedLib )
                 ]
-                    |> List.map (\( episodeId, channel, library ) -> Main.findSelectedEpisode episodeId channel library |> Maybe.map (Tuple.first >> .id))
-                    |> Expect.equal [ Just "ep3", Just "ep1", Just "hist-1", Nothing, Nothing, Just "feed-ep-1" ]
-        , test "findSelectedEpisode: an episode from watch history has no channel" <|
-            \_ ->
-                Main.findSelectedEpisode (Just "hist-1") Nothing (Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] })
-                    |> Maybe.map (Tuple.mapFirst .id)
-                    |> Expect.equal (Just ( "hist-1", Nothing ))
+                    |> List.map (\( episodeId, channel, library ) -> Main.findSelectedEpisode episodeId channel library |> Maybe.map (Tuple.mapBoth .id (Maybe.map .title)))
+                    |> Expect.equal [ Just ( "ep3", Nothing ), Just ( "ep1", Just "Sample Channel" ), Just ( "hist-1", Nothing ), Nothing, Nothing, Just ( "feed-ep-1", Just "Sample Channel" ) ]
         , test "refreshChannel: a channel with no stored episodes queues only the 3 most recent" <|
             \_ ->
                 let
@@ -438,7 +423,6 @@ youtubeXml =
     """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
   <title>Test YouTube Channel</title>
-  <description>desc</description>
   <author>
     <name>YT Author</name>
     <uri>https://www.youtube.com/channel/UCabc</uri>

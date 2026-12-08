@@ -2201,11 +2201,7 @@ feedDecoder rss =
 youtubeFormatDecoder : Url -> X.Decoder Feed
 youtubeFormatDecoder rss =
     X.map2 Feed
-        (X.succeed (mkChannel rss)
-            |> X.requiredPath [ "title" ] (X.single X.string)
-            |> X.optionalPath [ "description" ] (X.single X.string) ""
-            |> X.possiblePath [ "thumbnail", "url" ] (X.single (X.string |> X.andThen urlDecoder_))
-        )
+        (X.succeed (\title -> mkChannel rss title "" Nothing) |> X.requiredPath [ "title" ] (X.single X.string))
         (X.path [ "entry" ]
             (X.list youtubeEntryDecoder)
             |> X.map makeEpisodeDict
