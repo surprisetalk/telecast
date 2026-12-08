@@ -30,9 +30,6 @@
   --accent-line: oklch(0.8 0.135 66 / 0.32);
   --focus: oklch(0.8 0.135 66 / 0.55);
 
-  --hover: oklch(1 0 0 / 0.045);
-  --active: oklch(1 0 0 / 0.08);
-  --scrim: oklch(0 0 0 / 0.72);
 
   /* Type */
   --font-display: "Lora", ui-serif, Georgia, "Times New Roman", serif;
@@ -46,7 +43,6 @@
   --t-lg: 1.3125rem;
   --t-xl: 1.75rem;
   --t-2xl: 2.25rem;
-  --t-3xl: 2.75rem;
 
   /* Space */
   --s-1: 0.25rem;
@@ -98,9 +94,6 @@
     --accent-line: oklch(0.62 0.15 55 / 0.28);
     --focus: oklch(0.62 0.15 55 / 0.45);
 
-    --hover: oklch(0 0 0 / 0.04);
-    --active: oklch(0 0 0 / 0.07);
-    --scrim: oklch(0 0 0 / 0.62);
 
     --shadow-card: 0 1px 2px oklch(0.4 0.02 66 / 0.12), 0 1px 1px oklch(0.4 0.02 66 / 0.08);
     --shadow-lift: 0 20px 44px -22px oklch(0.35 0.03 66 / 0.4), 0 6px 14px -8px oklch(0.35 0.03 66 / 0.22);
@@ -193,7 +186,6 @@ img {
   flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg);
   overflow-x: hidden;
 }
 
@@ -230,7 +222,6 @@ header.cols {
   top: 0;
   z-index: 30;
   justify-content: space-between;
-  gap: var(--s-4);
   padding: 0 var(--s-6);
   min-height: var(--header-h);
   background: color-mix(in oklch, var(--header) 82%, transparent);
@@ -271,12 +262,7 @@ header span {
 }
 
 header a.back {
-  font-family: var(--font-mono);
-  font-size: var(--t-sm);
   color: var(--ink-2);
-  background: none;
-  border: none;
-  transition: color var(--dur) var(--ease);
 }
 
 header .back:hover {
@@ -716,7 +702,6 @@ img[data-thumb] {
    Channel hero header
    -------------------------------------------------------------------------- */
 .channel-header {
-  gap: var(--s-4);
   padding-bottom: var(--s-6);
   margin-bottom: var(--s-2);
   border-bottom: 1px solid var(--border);
@@ -724,14 +709,12 @@ img[data-thumb] {
 
 .channel-header > .cols {
   gap: var(--s-5);
-  align-items: center;
 }
 
 .channel-header .channel-thumb-wrapper {
   width: 104px;
   height: 104px;
   flex-shrink: 0;
-  aspect-ratio: auto;
   border-radius: var(--r-lg);
   border: 1px solid var(--border);
 }

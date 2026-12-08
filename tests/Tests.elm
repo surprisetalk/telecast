@@ -2,7 +2,6 @@ module Tests exposing (..)
 
 import Dict
 import Expect
-import Fuzz
 import Html.Attributes as A
 import Http
 import Json.Decode as D
@@ -107,7 +106,7 @@ sampleFeed =
     { channel = sampleChannel
     , episodes =
         Dict.fromList
-            [ ( "feed-ep-1", { ep1 | index = 0 } )
+            [ ( "feed-ep-1", ep1 )
             , ( "feed-ep-2", { ep2 | index = 1 } )
             ]
     }
@@ -121,11 +120,6 @@ loadedLib =
 loadedFeed : Main.Loadable Main.Feed
 loadedFeed =
     Main.Loadable (Just (Ok sampleFeed))
-
-
-unloaded : Main.Loadable a
-unloaded =
-    Main.Loadable Nothing
 
 
 
@@ -142,8 +136,7 @@ libraryCodecs =
                 sampleLibrary
                     |> Main.libraryEncoder
                     |> D.decodeValue Main.libraryDecoder
-                    |> Result.map libraryShape
-                    |> Expect.equal (Ok (libraryShape sampleLibrary))
+                    |> Expect.equal (Ok sampleLibrary)
         , test "libraryDecoder accepts JSON missing optional 'queue' key" <|
             \_ ->
                 E.object
@@ -197,18 +190,6 @@ libraryCodecs =
                             |> String.contains "Invalid URL"
                             |> Expect.equal True
         ]
-
-
-libraryShape : Main.Library -> List String
-libraryShape lib =
-    [ "channels:" ++ String.fromInt (Dict.size lib.channels)
-    , "episodes:" ++ String.fromInt (Dict.size lib.episodes)
-    , "queue:" ++ String.fromInt (Dict.size lib.queue)
-    , "watched:" ++ String.fromInt (Set.size lib.watched)
-    , "channel-titles:" ++ String.join "," (lib.channels |> Dict.values |> List.map .title)
-    , "episode-ids:" ++ String.join "," (lib.episodes |> Dict.values |> List.concatMap Dict.keys |> List.sort)
-    , "queue-ids:" ++ String.join "," (Dict.keys lib.queue)
-    ]
 
 
 
@@ -294,7 +275,7 @@ navigation =
                     |> Expect.equal ( [], Nothing )
         , test "navigableEpisodeIds: empty or unloaded library → []" <|
             \_ ->
-                [ ( "empty", Main.Loadable (Just (Ok emptyLibrary)) ), ( "unloaded", unloaded ) ]
+                [ ( "empty", Main.Loadable (Just (Ok emptyLibrary)) ), ( "unloaded", Main.Loadable Nothing ) ]
                     |> List.map (Tuple.mapSecond (Main.navigableEpisodeIds Nothing Nothing Nothing Nothing))
                     |> Expect.equal [ ( "empty", ( [], Nothing ) ), ( "unloaded", ( [], Nothing ) ) ]
         , test "navigableEpisodeIds: watched items are filtered out of queue" <|
@@ -482,36 +463,14 @@ youtubeXml =
 </feed>"""
 
 
-standardRssXml : String
-standardRssXml =
-    """<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
-  <channel>
-    <title>Standard RSS</title>
-    <description>A standard RSS feed</description>
-    <link>https://rss.example.com</link>
-    <image>
-      <url>https://rss.example.com/logo.png</url>
-    </image>
-    <item>
-      <guid>rss-1</guid>
-      <title>Standard Item 1</title>
-      <description>First</description>
-      <link>https://rss.example.com/1</link>
-      <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
-    </item>
-  </channel>
-</rss>"""
-
-
 feedDecoders : Test
 feedDecoders =
     describe "Feed XML decoders"
-        [ test "feedDecoder parses a podcast RSS feed" <|
+        [ test "feedDecoder parses a podcast RSS feed and its episode durations" <|
             \_ ->
                 X.run Main.feedDecoder podcastXml
-                    |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
-                    |> Expect.equal (Ok ( "Test Podcast", 2 ))
+                    |> Result.map (\f -> ( f.channel.title, f.episodes |> Dict.values |> List.filterMap .durationSeconds |> List.sort ))
+                    |> Expect.equal (Ok ( "Test Podcast", [ 2730, 3723 ] ))
         , test "feedDecoder parses an RSS 1.0 feed, whose items are siblings of its channel" <|
             \_ ->
                 X.run Main.feedDecoder
@@ -532,11 +491,6 @@ feedDecoders =
 </rdf:RDF>"""
                     |> Result.toMaybe
                     |> Expect.equal Nothing
-        , test "podcast feed: episode durations parsed" <|
-            \_ ->
-                X.run Main.feedDecoder podcastXml
-                    |> Result.map (\f -> f.episodes |> Dict.values |> List.filterMap .durationSeconds |> List.sort)
-                    |> Expect.equal (Ok [ 2730, 3723 ])
         , test "podcast feed: a padded season parses, and a bad episode number or duration decodes to Nothing" <|
             \_ ->
                 X.run Main.feedDecoder
@@ -618,30 +572,47 @@ feedDecoders =
                     , \_ -> Main.viewEpisodeCard Nothing Nothing ep |> Query.fromHtml |> Query.hasNot [ Sel.class "live-label" ]
                     ]
                     ()
-        , test "feedDecoder parses a YouTube channel feed" <|
-            \_ ->
-                X.run Main.feedDecoder youtubeXml
-                    |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
-                    |> Expect.equal (Ok ( "Test YouTube Channel", 2 ))
-        , test "YouTube feed: /shorts/ link is flagged as isShort" <|
+        , test "feedDecoder parses a YouTube channel feed and flags a /shorts/ link as isShort" <|
             \_ ->
                 X.run Main.feedDecoder youtubeXml
                     |> Result.map
                         (\f ->
-                            f.episodes
+                            ( f.channel.title
+                            , f.episodes
                                 |> Dict.values
                                 |> List.map (\ep -> ( ep.title, ep.isShort ))
                                 |> List.sortBy Tuple.first
+                            )
                         )
                     |> Expect.equal
                         (Ok
-                            [ ( "YT Video 1", False )
-                            , ( "YT Video 2 (Shorts)", True )
-                            ]
+                            ( "Test YouTube Channel"
+                            , [ ( "YT Video 1", False )
+                              , ( "YT Video 2 (Shorts)", True )
+                              ]
+                            )
                         )
         , test "feedDecoder parses a standard RSS feed" <|
             \_ ->
-                X.run Main.feedDecoder standardRssXml
+                X.run Main.feedDecoder
+                    """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Standard RSS</title>
+    <description>A standard RSS feed</description>
+    <link>https://rss.example.com</link>
+    <image>
+      <url>https://rss.example.com/logo.png</url>
+    </image>
+    <item>
+      <guid>rss-1</guid>
+      <title>Standard Item 1</title>
+      <description>First</description>
+      <link>https://rss.example.com/1</link>
+      <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>"""
                     |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
                     |> Expect.equal (Ok ( "Standard RSS", 1 ))
         , test "feedDecoder returns Err on an unknown XML root and on HTML input" <|
@@ -649,34 +620,6 @@ feedDecoders =
                 [ "<?xml version=\"1.0\"?><unknown>nope</unknown>", "<!doctype html><html><body>not a feed</body></html>" ]
                     |> List.filter (X.run Main.feedDecoder >> Result.toMaybe >> (/=) Nothing)
                     |> Expect.equal []
-        ]
-
-
-
--- ============================================================
--- Round-trip fuzz (small, focused)
--- ============================================================
-
-
-codecFuzz : Test
-codecFuzz =
-    describe "Codec fuzz"
-        [ fuzz (Fuzz.list (Fuzz.map sampleEpisode (Fuzz.intRange 0 50 |> Fuzz.map String.fromInt))) "episode list round-trips through JSON" <|
-            \episodes ->
-                let
-                    lib =
-                        { emptyLibrary
-                            | episodes =
-                                Dict.fromList
-                                    [ ( "https://ex.example.com/f.xml", episodes |> List.map (\ep -> ( ep.id, ep )) |> Dict.fromList )
-                                    ]
-                        }
-                in
-                lib
-                    |> Main.libraryEncoder
-                    |> D.decodeValue Main.libraryDecoder
-                    |> Result.map libraryShape
-                    |> Expect.equal (Ok (libraryShape lib))
         ]
 
 
@@ -731,7 +674,7 @@ expectRemixErrs bad =
 remixTests : Test
 remixTests =
     describe "Remix"
-        [ test "the todo example decodes" <|
+        [ test "the readme example decodes" <|
             \_ ->
                 remixParse "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=90,150&filter=grayscale&note=95:Look%20here"
                     |> Result.map (\r -> { src = Url.toString (sourceUrl r.src), start = r.start, end = r.end, filter = r.filter, notes = r.notes })

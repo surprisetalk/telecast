@@ -38,14 +38,14 @@
     <script>
       const KEY = "LIBRARY";
 
-      const defaultLibrary = { channels: {}, episodes: {} };
-
+      // A value that does not parse goes to Elm as a raw string. libraryDecoder rejects it, Elm shows its error, and Elm saves only
+      // a decoded library, so the stored value stays for the user to recover.
+      const raw = localStorage.getItem(KEY);
       let library;
       try {
-        library = JSON.parse(localStorage.getItem(KEY) || "null") ?? defaultLibrary;
-      } catch (error) {
-        console.error("Error loading initial library:", error);
-        library = defaultLibrary;
+        library = raw === null ? { channels: {}, episodes: {} } : JSON.parse(raw);
+      } catch {
+        library = raw;
       }
 
       const app = Elm.Main.init({
