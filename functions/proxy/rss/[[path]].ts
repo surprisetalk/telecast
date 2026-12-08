@@ -3,12 +3,12 @@ import type { Cache } from "../../_shared/cache.ts";
 import { readCapped } from "../../_shared/body.ts";
 import type { Sql } from "../../search.ts";
 import { resolveYoutubeFeedUrl } from "../../_shared/youtube.ts";
+import { BUSY } from "../../_shared/budget.ts";
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
-// REVIEW: A failed upstream feed answers 500, not 502. Cloudflare replaces an origin's 502 or 504 with its own page, "error code: 502",
-// so the visitor and the status fence probe lose the message. Alternative: answer 502 and probe the fence through pc's unix socket.
-// It keeps the HTTP meaning, but every visitor still reads Cloudflare's page.
+// NOTE: A failed upstream feed answers 500, not 502. Cloudflare replaces an origin's 502 or 504 with its own page, "error code: 502",
+// so the visitor loses the message. Alternative: answer 502. It keeps the HTTP meaning, but every visitor reads Cloudflare's page.
 
 export async function handleRssProxy(
   deps: { sql: Sql; cache: Cache; fetcher: typeof fetch },
@@ -47,6 +47,8 @@ export async function handleRssProxy(
     return new Response(cachedText!, { headers: { "content-type": "application/xml" } });
   };
   const networkError = (err: unknown): Response => {
+    // withSlot answers 503 and logs one busy: line, so a stale copy is neither served nor logged.
+    if (err === BUSY) throw err;
     const msg = err instanceof DOMException && err.name === "TimeoutError"
       ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${rssUrl}`
       : err instanceof Error

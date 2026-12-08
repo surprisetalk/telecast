@@ -36,6 +36,8 @@ type Slot = { held: number; state: SlotState };
 // Insertion order is arrival order.
 const slots = new Set<Slot>();
 let loadedBytes = 0;
+// A handler tells a budget refusal from a fetch error by identity, and rethrows it to withSlot.
+export const BUSY = new Error("busy");
 
 const loadMessage = () =>
   `${slots.size} feeds and thumbs are loading and use ${Math.round(loadedBytes / MB)} of ${Math.round(BUDGET / MB)} MB`;
@@ -49,14 +51,14 @@ async function reserve(slot: Slot, bytes: number): Promise<void> {
     // The YouTube resolver swallows the first rejection and fetches again. A Busy request stays Busy and logs once.
     if (state.kind === "evicted" || state.kind === "refused") {
       slot.state = { kind: "refused", why: state.why };
-      throw new Error("busy");
+      throw BUSY;
     }
     if (loadedBytes + need <= BUDGET) break;
     const all = [...slots];
     const younger = slots.has(slot) ? all.slice(all.indexOf(slot) + 1) : [];
     if (younger.length === 0 || waited >= WAIT_MAX) {
       slot.state = { kind: "refused", why: loadMessage() };
-      throw new Error("busy");
+      throw BUSY;
     }
     const victim = younger.findLast((s) => s.state.kind === "running");
     if (victim) victim.state = { kind: "evicted", why: loadMessage() };
@@ -105,7 +107,7 @@ export async function withSlot(
     const state = slot.state;
     return state.kind === "refused" ? busy(state.why) : res;
   } catch (err) {
-    // A handler that lets the refusal propagate (the thumb handler) ends here.
+    // A handler that lets the refusal propagate ends here.
     const state = slot.state;
     if (state.kind === "refused") return busy(state.why);
     throw err;

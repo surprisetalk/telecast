@@ -1,4 +1,4 @@
-import { assertEquals, assertInstanceOf } from "@std/assert";
+import { assertEquals, assertInstanceOf, assertMatch } from "@std/assert";
 import sharp from "sharp";
 import { BUDGET, BYTES_PER_PIXEL, withSlot } from "./budget.ts";
 import { boot, NO_DB, stallingUpstream } from "../../server.harness.ts";
@@ -62,33 +62,30 @@ Deno.test("withSlot: an older request that waits for room evicts a younger one, 
   assertEquals([olderRes.status, youngerRes.status], [200, 503]);
 });
 
-// 7 feeds of 40 MB reserve 7 x (1 MB + 40 MB x 6.22) = 1749 MB of the 1753 MB budget. One more feed of 0.4 MB takes 3.5 MB, which leaves
-// 0.5 MB, less than the 1 MB connection a ninth request reserves first.
-async function fillBudget(server: { base: string }, up: ReturnType<typeof stallingUpstream>) {
-  const get = (url: string) => fetch(`${server.base}/proxy/rss/${encodeURIComponent(url)}`);
-  const held = [...Array.from({ length: 7 }, (_, i) => get(up.url(i, 40e6))), get(up.url(7, 0.4e6))];
-  await up.sentAll(8);
-  // The proxy still holds the last chunks in flight when the upstream has sent them.
-  await new Promise((r) => setTimeout(r, 300));
-  return { get, held };
-}
-
 Deno.test("server: a request past the memory budget gets a 503 Busy and one busy: line each, and the slots free up after", async () => {
   const release = Promise.withResolvers<void>();
   const up = stallingUpstream(release.promise);
   const server = await boot(NO_DB);
   try {
-    const { get, held } = await fillBudget(server, up);
+    // 7 feeds of 40 MB reserve 7 x (1 MB + 40 MB x 6.22) = 1749 MB of the 1753 MB budget. One more feed of 0.4 MB takes 3.5 MB, which
+    // leaves 0.5 MB, less than the 1 MB connection a ninth request reserves first.
+    const get = (url: string) => fetch(`${server.base}/proxy/rss/${encodeURIComponent(url)}`);
+    const held = [...Array.from({ length: 7 }, (_, i) => get(up.url(i, 40e6))), get(up.url(7, 0.4e6))];
+    await up.sentAll(8);
+    // The proxy still holds the last chunks in flight when the upstream has sent them.
+    await new Promise((r) => setTimeout(r, 300));
     const busy = await get(up.url(8, 40e6));
     assertEquals(busy.status, 503);
-    assertEquals(
-      /^Busy: 8 feeds and thumbs are loading and use 175\d of 1753 MB\. Retry in a few seconds\.$/.test(await busy.text()),
-      true,
-    );
+    assertMatch(await busy.text(), /^Busy: 8 feeds and thumbs are loading and use 175\d of 1753 MB\. Retry in a few seconds\.$/);
     // The YouTube resolver swallows the first rejection and fetches again. This request still logs one busy: line.
     const youtube = await get("https://www.youtube.com/channel/UCbusyprobe0000000000000");
     assertEquals(youtube.status, 503);
     await youtube.body?.cancel();
+    // A thumb refused at its connection reserve logs only the busy: line, not a fetch failure.
+    const thumb = await fetch(`${server.base}/proxy/thumb/${encodeURIComponent(up.url(10, 1e6))}`);
+    assertEquals(thumb.status, 503);
+    await thumb.body?.cancel();
+    assertEquals(server.log().split("\n").filter((l) => l.startsWith("thumb proxy:")), []);
     release.resolve();
     const responses = await Promise.all(held);
     await Promise.all(responses.map((r) => r.body?.cancel()));
@@ -96,7 +93,7 @@ Deno.test("server: a request past the memory budget gets a 503 Busy and one busy
     const after = await get(up.url(9, 40e6));
     assertEquals(after.status, 400);
     await after.body?.cancel();
-    assertEquals(server.log().split("\n").filter((l) => l.startsWith("busy:")).length, 2);
+    assertEquals(server.log().split("\n").filter((l) => l.startsWith("busy:")).length, 3);
   } finally {
     release.resolve();
     await server.stop();
@@ -123,11 +120,11 @@ Deno.test("server: 40 small thumbs and 20 small feeds in parallel are never Busy
   try {
     const get = (kind: string, i: number) =>
       fetch(`${server.base}/proxy/${kind}/${encodeURIComponent(`http://127.0.0.1:${upstream.addr.port}/${kind}${i}`)}`);
-    const all = [
+    const requests = [
       ...Array.from({ length: 40 }, (_, i) => get("thumb", i)),
       ...Array.from({ length: 20 }, (_, i) => get("rss", i)),
     ];
-    const responses = await Promise.all(all);
+    const responses = await Promise.all(requests);
     await Promise.all(responses.map((r) => r.body?.cancel()));
     assertEquals(responses.filter((r) => r.status === 503).length, 0);
     assertEquals(server.log().split("\n").filter((l) => l.startsWith("busy:")).length, 0);

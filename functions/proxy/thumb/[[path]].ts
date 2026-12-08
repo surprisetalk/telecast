@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import type { Cache } from "../../_shared/cache.ts";
 import { readCapped } from "../../_shared/body.ts";
+import { BUSY } from "../../_shared/budget.ts";
 
 const SMALL_WIDTH = 256;
 const QUALITY = 80;
@@ -52,6 +53,8 @@ export async function handleThumbProxy(
   }
   const fetchUrl = transformYouTubeThumb(thumbUrl);
   const fetchFailed = (err: unknown): Response => {
+    // withSlot answers 503 and logs one busy: line.
+    if (err === BUSY) throw err;
     const msg = err instanceof DOMException && err.name === "TimeoutError"
       ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}`
       : err instanceof Error
