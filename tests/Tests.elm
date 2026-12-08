@@ -210,7 +210,7 @@ libraryCodecs =
 parseHelpers : Test
 parseHelpers =
     describe "Pure parse helpers"
-        [ test "feedResponse: only a 503 is Busy, and each error keeps the server's message" <|
+        [ test "feedResponse: only a 503 is Busy, a Busy body passes through, and any other 503 body becomes 'Server error: 503'" <|
             \_ ->
                 let
                     meta code =
@@ -227,7 +227,7 @@ parseHelpers =
                         , Err (Main.Failed "Server error 500: Network error")
                         , Ok "<rss/>"
                         ]
-        , test "searchResponse: an error keeps the server's message, as feedResponse does" <|
+        , test "searchResponse: a 400 keeps the server's message, a Cloudflare 503 becomes 'Server error: 503'" <|
             \_ ->
                 let
                     meta code =

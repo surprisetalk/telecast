@@ -181,8 +181,6 @@ img {
    Layout primitives
    -------------------------------------------------------------------------- */
 #body {
-  display: flex;
-  flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
   overflow-x: hidden;
@@ -291,8 +289,6 @@ a.header-action:hover {
    Player — on-air strip
    -------------------------------------------------------------------------- */
 #player-section {
-  display: flex;
-  flex-direction: column;
   background: var(--surface);
   border-bottom: 2px solid var(--accent-line);
   box-shadow: var(--shadow-lift);
@@ -341,12 +337,6 @@ audio#player {
   }
   50% {
     opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #player-info::before {
-    animation: none;
   }
 }
 
@@ -837,14 +827,6 @@ img[data-thumb] {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .loading::after {
-    animation: none;
-    border-top-color: var(--border-strong);
-    opacity: 0.6;
-  }
-}
-
 .empty-state {
   display: flex;
   align-items: center;
@@ -1101,4 +1083,17 @@ img[data-thumb] {
 
 .live-label.pending {
   background: #666;
+}
+
+/* After the base rules: a media query adds no specificity, so an earlier block loses to the base animation. */
+@media (prefers-reduced-motion: reduce) {
+  #player-info::before,
+  :has(> img[data-thumb="waiting"])::before {
+    animation: none;
+  }
+  .loading::after {
+    animation: none;
+    border-top-color: var(--border-strong);
+    opacity: 0.6;
+  }
 }
