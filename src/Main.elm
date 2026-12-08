@@ -796,12 +796,6 @@ route url modelIn =
                 { url | path = "/" }
                 |> Maybe.withDefault { q = Nothing, tag = Nothing, e = Nothing }
 
-        searchQuery =
-            parsedQuery.q
-
-        tagFilter =
-            parsedQuery.tag
-
         episodeId =
             parsedQuery.e
 
@@ -822,7 +816,7 @@ route url modelIn =
                         modelIn.playerError
             }
     in
-    case ( url.path, searchQuery, tagFilter ) of
+    case ( url.path, parsedQuery.q, parsedQuery.tag ) of
         -- Remix: /remix?src=...&t=90,150. The view reads model.remix; no episode plays, so none enters the history.
         ( "/remix", _, _ ) ->
             ( { model | search = Nothing, channel = Nothing, episode = Nothing, feedSnapshot = Nothing }
@@ -1052,7 +1046,7 @@ view model =
                 , div [ class "cols header-actions" ]
                     [ a [ href "/?tag=saved", class "header-action" ] [ text "MY CHANNELS" ]
                     , model.search
-                        |> Maybe.map (\_ -> a [ href "?", class "header-action" ] [ text "✕" ])
+                        |> Maybe.map (\_ -> a [ href "/", class "header-action" ] [ text "✕" ])
                         |> Maybe.withDefault (a [ href "/?q=", class "header-action" ] [ text "SEARCH" ])
                     ]
                 ]
@@ -1091,7 +1085,7 @@ view model =
                                 onMediaError =
                                     Html.Events.on "error" (D.succeed (PlayerFailed episode.id))
                             in
-                            if String.endsWith "youtube.com" episode.src.host then
+                            if List.member (String.toLower episode.src.host) youtubeHosts then
                                 iframe [ id "player", src srcStr, A.autoplay True, A.attribute "allow" "fullscreen; autoplay; encrypted-media; picture-in-picture", A.attribute "allowfullscreen" "true" ] []
 
                             else if isPeerTubeDownload && String.contains "/videos/embed/" peerTubeEmbedUrl then
@@ -1710,7 +1704,7 @@ feedResponse res =
                 Err (Failed ("Server error " ++ String.fromInt meta.statusCode ++ ": " ++ body))
 
         Http.BadUrl_ url ->
-            Err (Failed ("Invalid URL: " ++ url))
+            Err (Failed ("Expected a request URL that the browser accepts, received " ++ quoted url ++ ". This is a bug in telecast. Report the URL."))
 
         Http.Timeout_ ->
             Err (Failed "Expected the server to answer before the timeout, received no answer. Check your connection, then retry.")
@@ -1855,10 +1849,6 @@ episodeThumbnail episode =
 
         Nothing ->
             episode.coverArt
-
-
-
--- The isShort field is definitive; the title/description heuristic is a fallback.
 
 
 isLikelyShort : Episode -> Bool

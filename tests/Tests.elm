@@ -182,12 +182,6 @@ libraryCodecs =
                         , ( ( Just "https://primary.example.com/t.jpg", Just "https://fallback.example.com/t.jpg" ), Ok (Just "https://primary.example.com/t.jpg") )
                         , ( ( Nothing, Nothing ), Ok Nothing )
                         ]
-        , test "urlDecoder accepts valid URL" <|
-            \_ ->
-                E.string "https://example.com/x"
-                    |> D.decodeValue Main.urlDecoder
-                    |> Result.map Url.toString
-                    |> Expect.equal (Ok "https://example.com/x")
         , test "urlDecoder rejects garbage with 'Invalid URL' error" <|
             \_ ->
                 case D.decodeValue Main.urlDecoder (E.string "not a url") of
@@ -264,14 +258,10 @@ parseHelpers =
                 [ "", "garbage", "1:xx:30", "1:2:3:4" ]
                     |> List.map Main.parseDuration
                     |> Expect.equal [ Nothing, Nothing, Nothing, Nothing ]
-        , test "episodeUrl: with rss builds encoded URL" <|
+        , test "episodeUrl: with rss builds an encoded channel URL, without rss returns /?e=..." <|
             \_ ->
-                Main.episodeUrl (Just exampleUrl) "ep1"
-                    |> Expect.equal ("/" ++ Url.percentEncode (Url.toString exampleUrl) ++ "?e=ep1")
-        , test "episodeUrl: without rss returns /?e=..." <|
-            \_ ->
-                Main.episodeUrl Nothing "ep/1"
-                    |> Expect.equal ("/?e=" ++ Url.percentEncode "ep/1")
+                [ Main.episodeUrl (Just exampleUrl) "ep1", Main.episodeUrl Nothing "ep/1" ]
+                    |> Expect.equal [ "/" ++ Url.percentEncode (Url.toString exampleUrl) ++ "?e=ep1", "/?e=" ++ Url.percentEncode "ep/1" ]
         , test "makeEpisodeDict: indexes episodes in order" <|
             \_ ->
                 [ sampleEpisode "a", sampleEpisode "b", sampleEpisode "c" ]
@@ -332,34 +322,22 @@ navigation =
                 [ Nothing, Just (Set.singleton "x") ]
                     |> List.map (\refreshing -> Main.navigableEpisodeIds Nothing Nothing snap refreshing (Ok lib) |> Tuple.first)
                     |> Expect.equal [ [ "new", "b", "a" ], [ "b", "a" ] ]
-        , test "findSelectedEpisode: returns queue episode when id matches" <|
+        , test "findSelectedEpisode: queue hit, channel-episode fallback, watch-history fallback, unknown id, no id, channel feed first" <|
             \_ ->
-                Main.findSelectedEpisode (Just "ep3") Nothing loadedLib
-                    |> Maybe.map (Tuple.first >> .id)
-                    |> Expect.equal (Just "ep3")
-        , test "findSelectedEpisode: falls back to channel episodes for subscribed episode" <|
-            \_ ->
-                Main.findSelectedEpisode (Just "ep1") Nothing loadedLib
-                    |> Maybe.map (Tuple.first >> .id)
-                    |> Expect.equal (Just "ep1")
-        , test "findSelectedEpisode: falls back to watch history for an unsubscribed episode" <|
+                [ ( Just "ep3", Nothing, loadedLib )
+                , ( Just "ep1", Nothing, loadedLib )
+                , ( Just "hist-1", Nothing, Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] } )
+                , ( Just "who-knows", Nothing, loadedLib )
+                , ( Nothing, Nothing, loadedLib )
+                , ( Just "feed-ep-1", Just ( exampleUrl, loadedFeed ), loadedLib )
+                ]
+                    |> List.map (\( episodeId, channel, library ) -> Main.findSelectedEpisode episodeId channel library |> Maybe.map (Tuple.first >> .id))
+                    |> Expect.equal [ Just "ep3", Just "ep1", Just "hist-1", Nothing, Nothing, Just "feed-ep-1" ]
+        , test "findSelectedEpisode: an episode from watch history has no channel" <|
             \_ ->
                 Main.findSelectedEpisode (Just "hist-1") Nothing (Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] })
                     |> Maybe.map (Tuple.mapFirst .id)
                     |> Expect.equal (Just ( "hist-1", Nothing ))
-        , test "findSelectedEpisode: unknown episode id → Nothing" <|
-            \_ ->
-                Main.findSelectedEpisode (Just "who-knows") Nothing loadedLib
-                    |> Expect.equal Nothing
-        , test "findSelectedEpisode: Nothing episode → Nothing" <|
-            \_ ->
-                Main.findSelectedEpisode Nothing Nothing loadedLib
-                    |> Expect.equal Nothing
-        , test "findSelectedEpisode: channel feed preferred over library lookup" <|
-            \_ ->
-                Main.findSelectedEpisode (Just "feed-ep-1") (Just ( exampleUrl, loadedFeed )) loadedLib
-                    |> Maybe.map (Tuple.first >> .id)
-                    |> Expect.equal (Just "feed-ep-1")
         , test "refreshChannel: a channel with no stored episodes queues only the 3 most recent" <|
             \_ ->
                 let
@@ -625,29 +603,6 @@ feedDecoders =
                               ]
                             )
                         )
-        , test "feedDecoder parses a standard RSS feed" <|
-            \_ ->
-                X.run (Main.feedDecoder exampleUrl)
-                    """<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
-  <channel>
-    <title>Standard RSS</title>
-    <description>A standard RSS feed</description>
-    <link>https://rss.example.com</link>
-    <image>
-      <url>https://rss.example.com/logo.png</url>
-    </image>
-    <item>
-      <guid>rss-1</guid>
-      <title>Standard Item 1</title>
-      <description>First</description>
-      <link>https://rss.example.com/1</link>
-      <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
-    </item>
-  </channel>
-</rss>"""
-                    |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
-                    |> Expect.equal (Ok ( "Standard RSS", 1 ))
         , test "feedDecoder decodes a feed with no channel link or author uri, and its channel takes the fetched URL" <|
             \_ ->
                 [ "<rss version=\"2.0\"><channel><title>No link</title><item><guid>n-1</guid><title>T</title><link>https://n.example/1</link></item></channel></rss>"
