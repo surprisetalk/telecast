@@ -16,7 +16,7 @@ import (
 )
 
 // run feeds msg to the model, then runs each returned command to completion and feeds its message back.
-func run(t *testing.T, m tea.Model, msg tea.Msg) tea.Model {
+func run(m tea.Model, msg tea.Msg) tea.Model {
 	m, cmd := m.Update(msg)
 	if cmd == nil {
 		return m
@@ -25,7 +25,7 @@ func run(t *testing.T, m tea.Model, msg tea.Msg) tea.Model {
 	if out == nil {
 		return m
 	}
-	return run(t, m, out)
+	return run(m, out)
 }
 
 func key(s string) tea.KeyMsg {
@@ -44,7 +44,7 @@ func TestBrowseAndPlay(t *testing.T) {
 				http.Error(w, "bad q", 400)
 				return
 			}
-			w.Write([]byte(`[{"title":"One","rss":"https://one.test/a b.xml"},{"title":"Two","rss":"https://two.test/feed.xml"}]`))
+			w.Write([]byte(`[{"title":"One","rss":"https://one.test/feed.xml"},{"title":"Two","rss":"https://two.test/a b.xml"}]`))
 		default:
 			feedPath = r.URL.EscapedPath()
 			w.Write([]byte(`[{"title":"Ep1","src":"https://cdn.test/ep1.mp3","link":null},{"title":"Ep2","src":"https://cdn.test/ep2.mp3","link":null}]`))
@@ -66,16 +66,16 @@ func TestBrowseAndPlay(t *testing.T) {
 			return func() tea.Msg { return cb(c.Run()) }
 		},
 	}
-	m = run(t, m, m.Init()())
-	m = run(t, m, key("j"))     // channel Two
-	m = run(t, m, key("enter")) // open it
-	m = run(t, m, key("j"))     // Ep2
-	m = run(t, m, key("enter")) // play
+	m = run(m, m.Init()())
+	m = run(m, key("j"))     // channel Two
+	m = run(m, key("enter")) // open it
+	m = run(m, key("j"))     // Ep2
+	m = run(m, key("enter")) // play
 
 	if got := m.(model).err; got != nil {
 		t.Fatalf("expected no error, received %v", got)
 	}
-	if want := "/episodes/https%3A%2F%2Ftwo.test%2Ffeed.xml"; feedPath != want {
+	if want := "/episodes/https%3A%2F%2Ftwo.test%2Fa%20b.xml"; feedPath != want {
 		t.Fatalf("expected feed path %s, received %s", want, feedPath)
 	}
 	args, err := os.ReadFile(record)
@@ -127,6 +127,9 @@ func TestDecodeEpisodes(t *testing.T) {
 	if bad := feedFrom(t, `{"error":"x"}`).(episodesMsg); bad.err == nil || !strings.Contains(bad.err.Error(), "JSON array of episodes") {
 		t.Fatalf("expected a JSON array error, received %+v", bad)
 	}
+	if big := feedFrom(t, "["+strings.Repeat(" ", 50<<20)+"]").(episodesMsg); big.err == nil || !strings.Contains(big.err.Error(), "at most 50 MiB") {
+		t.Fatalf("expected a size limit error, received %v", big.err)
+	}
 }
 
 // Channels from /search get the same check, and the count shows under the list.
@@ -136,7 +139,7 @@ func TestDecodeChannels(t *testing.T) {
 	}))
 	defer site.Close()
 	m := model{base: site.URL}
-	tm := run(t, m, m.Init()())
+	tm := run(m, m.Init()())
 	v := tm.View()
 	if got := tm.(model).channels; !reflect.DeepEqual(got, []channel{{"ok", "https://a.test/f"}}) || !strings.Contains(v, "3 items failed to decode") || strings.Contains(v, "\x1b") {
 		t.Fatalf("expected one channel and a 3-failure line, received %+v\n%q", got, v)
@@ -155,6 +158,18 @@ func TestStaleFeedErrorDropped(t *testing.T) {
 	}
 }
 
+// A failed /search leaves the list empty. Esc there must not hide the reason.
+func TestEscKeepsChannelError(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", 500) }))
+	defer site.Close()
+	m := model{base: site.URL}
+	tm := run(m, m.Init()())
+	tm, _ = tm.Update(key("esc"))
+	if v := tm.View(); !strings.Contains(v, "expected status 200") {
+		t.Fatalf("expected the /search error to stay after esc, received:\n%s", v)
+	}
+}
+
 func feedFrom(t *testing.T, body string) tea.Msg {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
 	t.Cleanup(site.Close)
@@ -169,20 +184,30 @@ func TestViewStripsControlCharsInErrors(t *testing.T) {
 	}
 }
 
-// A list taller than the terminal must keep the cursor row on screen.
+// A list taller than the terminal must keep the cursor row on screen. The failure count takes two lines, and the list must still fit
+// with it and an error showing.
 func TestViewScrollsToCursor(t *testing.T) {
 	var titles []string
 	for i := 0; i < 50; i++ {
 		titles = append(titles, fmt.Sprintf("ch%d", i))
 	}
-	var tm tea.Model = model{channels: chs(titles...).channels}
-	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
-	for i := 0; i < 30; i++ {
-		tm, _ = tm.Update(key("j"))
-	}
-	v := tm.View()
-	if n := strings.Count(v, "\n"); n > 8 || !strings.Contains(v, "> ch30\n") {
-		t.Fatalf("expected at most 8 lines with cursor row ch30, received %d lines:\n%s", n, v)
+	chans := chs(titles...).channels
+	for _, c := range []struct {
+		m      model
+		height int
+	}{
+		{model{channels: chans}, 8},
+		{model{channels: chans, badChs: 3, err: errors.New("boom")}, 12},
+	} {
+		var tm tea.Model = c.m
+		tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: c.height})
+		for i := 0; i < 30; i++ {
+			tm, _ = tm.Update(key("j"))
+		}
+		v := tm.View()
+		if n := strings.Count(v, "\n"); n > c.height || !strings.Contains(v, "> ch30\n") {
+			t.Fatalf("expected at most %d lines with cursor row ch30, received %d lines:\n%s", c.height, n, v)
+		}
 	}
 }
 
@@ -194,26 +219,9 @@ func TestPlayErrorHasContext(t *testing.T) {
 	tm, _ = tm.Update(chs("a"))
 	tm, _ = tm.Update(key("enter"))
 	tm, _ = tm.Update(episodesMsg{rss: "a", eps: []episode{{"E", "https://x.test/a.mp3"}}})
-	tm = run(t, tm, key("enter"))
+	tm = run(tm, key("enter"))
 	if got := tm.(model).err; got == nil || !strings.Contains(got.Error(), "https://x.test/a.mp3") {
 		t.Fatalf("expected an error naming the src, received %v", got)
-	}
-}
-
-// The failure count takes two lines. With it and an error showing, the list must still fit the terminal.
-func TestViewFitsWithFailureCountAndError(t *testing.T) {
-	var titles []string
-	for i := 0; i < 50; i++ {
-		titles = append(titles, fmt.Sprintf("ch%d", i))
-	}
-	var tm tea.Model = model{channels: chs(titles...).channels, badChs: 3, err: errors.New("boom")}
-	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	for i := 0; i < 30; i++ {
-		tm, _ = tm.Update(key("j"))
-	}
-	v := tm.View()
-	if n := strings.Count(v, "\n"); n > 12 || !strings.Contains(v, "> ch30\n") {
-		t.Fatalf("expected at most 12 lines with cursor row ch30, received %d lines:\n%s", n, v)
 	}
 }
 

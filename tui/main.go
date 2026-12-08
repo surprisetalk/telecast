@@ -37,17 +37,6 @@ type rawEpisode struct {
 	Link  *string `json:"link"`
 }
 
-// REVIEW: Play the enclosure URL, else the page link (mpv hands YouTube links to yt-dlp). Alternative: skip episodes without an enclosure. It hides every YouTube channel.
-func (e rawEpisode) src() string {
-	if e.Src != nil {
-		return *e.Src
-	}
-	if e.Link != nil {
-		return *e.Link
-	}
-	return ""
-}
-
 // Feeds are untrusted. mpv opens local paths and exotic protocols, so only http(s) passes.
 func isHTTP(s string) bool {
 	u, err := url.Parse(s)
@@ -63,23 +52,19 @@ func cleanTitle(s string) (string, bool) {
 // REVIEW: An item that fails is dropped and counted under the list. Alternative: show it with the bad characters replaced. It hides which feeds are broken.
 func decodeEpisode(r rawEpisode) (episode, bool) {
 	t, ok := cleanTitle(r.Title)
-	src := r.src()
+	// REVIEW: Play the enclosure URL, else the page link (mpv hands YouTube links to yt-dlp). Alternative: skip episodes without an enclosure. It hides every YouTube channel.
+	src := ""
+	if r.Src != nil {
+		src = *r.Src
+	} else if r.Link != nil {
+		src = *r.Link
+	}
 	return episode{t, src}, ok && isHTTP(src)
 }
 
 func decodeChannel(r rawChannel) (channel, bool) {
 	t, ok := cleanTitle(r.Title)
 	return channel{t, r.RSS}, ok && isHTTP(r.RSS)
-}
-
-// Replace every control character. Errors may quote feed or server text.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
 }
 
 type model struct {
@@ -98,6 +83,7 @@ type model struct {
 type channelsMsg struct {
 	channels []channel
 	bad      int
+	err      error
 }
 
 // rss names the feed asked for, so a late answer or error for a channel the user left is dropped.
@@ -107,7 +93,6 @@ type episodesMsg struct {
 	bad int
 	err error
 }
-type errMsg struct{ error }
 type playedMsg struct{ err error }
 
 var client = &http.Client{Timeout: 15 * time.Second}
@@ -118,12 +103,17 @@ func get(u string) ([]byte, error) {
 		return nil, fmt.Errorf("expected GET %s to answer, received %w. Check the network.", u, err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 50<<20))
+	const maxBody = 50 << 20
+	// Read one byte past the cap, so a body over the cap fails instead of truncating into a vague JSON error.
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("expected the body of %s, received %w", u, err)
 	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("expected status 200 from %s, received %d: %.200s", u, res.StatusCode, body)
+	}
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("expected a body of at most 50 MiB from %s, received more. The server answer is too large: check what the server returns for this URL.", u)
 	}
 	return body, nil
 }
@@ -131,11 +121,11 @@ func get(u string) ([]byte, error) {
 func (m model) fetchChannels() tea.Msg {
 	body, err := get(m.base + "/search?q=" + url.QueryEscape("tag:featured"))
 	if err != nil {
-		return errMsg{err}
+		return channelsMsg{err: err}
 	}
 	var raw []rawChannel
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return errMsg{fmt.Errorf("expected a JSON array of channels from /search, received %w", err)}
+		return channelsMsg{err: fmt.Errorf("expected a JSON array of channels from /search, received %w", err)}
 	}
 	var msg channelsMsg
 	for _, r := range raw {
@@ -173,13 +163,6 @@ func (m model) fetchEpisodes(c channel) tea.Cmd {
 
 func (m model) Init() tea.Cmd { return m.fetchChannels }
 
-func (m model) bad() int {
-	if m.picked == nil {
-		return m.badChs
-	}
-	return m.badEps
-}
-
 func (m model) rows() int {
 	if m.picked == nil {
 		return len(m.channels)
@@ -192,13 +175,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 	case channelsMsg:
-		m.channels, m.badChs = msg.channels, msg.bad
+		m.channels, m.badChs, m.err = msg.channels, msg.bad, msg.err
 	case episodesMsg:
 		if m.picked != nil && m.picked.RSS == msg.rss {
 			m.episodes, m.badEps, m.err = msg.eps, msg.bad, msg.err
 		}
-	case errMsg:
-		m.err = msg
 	case playedMsg:
 		if msg.err != nil {
 			m.err = fmt.Errorf("expected mpv to play the episode, received %w. Check that mpv is installed and the URL works", msg.err)
@@ -216,6 +197,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor++
 			}
 		case "esc", "left", "h":
+			if m.picked == nil {
+				return m, nil
+			}
 			m.picked, m.episodes, m.badEps, m.cursor, m.err = nil, nil, 0, 0, nil
 		case "enter", "right", "l":
 			if m.rows() == 0 {
@@ -241,6 +225,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) View() string {
 	var b strings.Builder
 	var titles []string
+	bad := m.badChs
 	if m.picked == nil {
 		b.WriteString("telecast: featured\n\n")
 		for _, c := range m.channels {
@@ -248,13 +233,14 @@ func (m model) View() string {
 		}
 	} else {
 		b.WriteString(m.picked.Title + "\n\n")
+		bad = m.badEps
 		for _, e := range m.episodes {
 			titles = append(titles, e.Title)
 		}
 	}
 	// 6 lines of header, error and footer stay, plus 2 for the failure count; the rest scrolls with the cursor.
 	reserved := 6
-	if m.bad() > 0 {
+	if bad > 0 {
 		reserved += 2
 	}
 	lo, hi := 0, len(titles)
@@ -270,11 +256,17 @@ func (m model) View() string {
 		}
 		b.WriteString(cur + titles[i] + "\n")
 	}
-	if bad := m.bad(); bad > 0 {
+	if bad > 0 {
 		fmt.Fprintf(&b, "\n%d items failed to decode (bad title or non-http(s) URL)\n", bad)
 	}
 	if m.err != nil {
-		b.WriteString("\nerror: " + clean(m.err.Error()) + "\n")
+		// Replace every control character. Errors may quote feed or server text.
+		b.WriteString("\nerror: " + strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, m.err.Error()) + "\n")
 	}
 	b.WriteString("\nenter play/open, esc back, q quit\n")
 	return b.String()
