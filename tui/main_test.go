@@ -218,8 +218,8 @@ func TestViewScrollsToCursor(t *testing.T) {
 		// bubbletea splits the view on "\n", drops the top lines past the height, and cuts each line at the width. A trailing "\n"
 		// counts as a line. The test text is ASCII, so len is the width.
 		lines := strings.Split(v, "\n")
-		if n := len(lines); n > c.height || !strings.HasPrefix(v, "telecast: featured\n") || !strings.Contains(v, "> ch30\n") {
-			t.Fatalf("expected at most %d lines with title and cursor row ch30, received %d lines:\n%s", c.height, n, v)
+		if n := len(lines); n != c.height || !strings.HasPrefix(v, "telecast: featured\n") || !strings.Contains(v, "> ch30\n") {
+			t.Fatalf("expected exactly %d lines with title and cursor row ch30, received %d lines:\n%s", c.height, n, v)
 		}
 		for _, l := range lines {
 			if len(l) > c.width {

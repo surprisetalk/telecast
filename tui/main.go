@@ -97,7 +97,7 @@ func get(u string) ([]byte, error) {
 		return nil, fmt.Errorf("expected the body of %s, received %w. Check the network.", u, err)
 	}
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("expected status 200 from %s, received %d: %.200s", u, res.StatusCode, body)
+		return nil, fmt.Errorf("expected status 200 from %s, received %d: %.200s. Check the server log for this URL.", u, res.StatusCode, body)
 	}
 	if len(body) > maxBody {
 		return nil, fmt.Errorf("expected a body of at most 50 MiB from %s, received more. The server answer is too large: check what the server returns for this URL.", u)
@@ -113,7 +113,7 @@ func (m model) Init() tea.Cmd {
 		}
 		var raw []rawChannel
 		if err := json.Unmarshal(body, &raw); err != nil {
-			return channelsMsg{err: fmt.Errorf("expected a JSON array of channels from /search, received %w", err)}
+			return channelsMsg{err: fmt.Errorf("expected a JSON array of channels from /search, received %w. Check that the server runs the current server.ts.", err)}
 		}
 		var msg channelsMsg
 		for _, r := range raw {
@@ -136,7 +136,7 @@ func (m model) fetchEpisodes(c channel, open int) tea.Cmd {
 		}
 		var raw []rawEpisode
 		if err := json.Unmarshal(body, &raw); err != nil {
-			return episodesMsg{open: open, err: fmt.Errorf("expected a JSON array of episodes from /episodes/ for %s, received %w", c.RSS, err)}
+			return episodesMsg{open: open, err: fmt.Errorf("expected a JSON array of episodes from /episodes/ for %s, received %w. Check that the server runs the current server.ts.", c.RSS, err)}
 		}
 		msg := episodesMsg{open: open}
 		// REVIEW: An item that fails is dropped and counted under the list. Alternative: show it with the bad characters replaced. It hides which feeds are broken.
@@ -231,6 +231,7 @@ func (m model) View() string {
 			titles = append(titles, e.Title)
 		}
 	}
+	reserved := 4
 	var e string
 	if m.err != nil {
 		// Replace every control character. Errors may quote feed or server text.
@@ -244,9 +245,9 @@ func (m model) View() string {
 		if m.width > 0 {
 			e = ansi.Wrap(e, m.width, "")
 		}
+		reserved += 2 + strings.Count(e, "\n")
 	}
-	// 6 lines of header, error and footer stay, plus the error's extra lines and 2 for the failure count; the rest scrolls with the cursor.
-	reserved := 6 + strings.Count(e, "\n")
+	// 4 lines of header and footer stay, plus 2 and the wrapped lines for an error, and 2 for the failure count; the rest scrolls with the cursor.
 	if bad > 0 {
 		reserved += 2
 	}
