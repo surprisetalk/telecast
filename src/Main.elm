@@ -195,10 +195,15 @@ subscriptions _ =
         (D.field "key" D.string
             |> D.andThen
                 (\key ->
-                    D.at [ "target", "tagName" ] D.string
+                    D.map4 (\tag alt ctrl meta -> tag == "INPUT" || tag == "TEXTAREA" || alt || ctrl || meta)
+                        (D.at [ "target", "tagName" ] D.string)
+                        (D.field "altKey" D.bool)
+                        (D.field "ctrlKey" D.bool)
+                        (D.field "metaKey" D.bool)
                         |> D.andThen
-                            (\tag ->
-                                if tag == "INPUT" || tag == "TEXTAREA" then
+                            (\ignored ->
+                                -- A focused field and a browser shortcut (Ctrl+K, Ctrl+J) keep their own keys, as in public/index.html.
+                                if ignored then
                                     D.fail "ignore"
 
                                 else
@@ -214,7 +219,7 @@ subscriptions _ =
 
 type Msg
     = FeedFetched Url (Result String Feed)
-    | ChannelsFetched String (Result Http.Error (List Channel))
+    | ChannelsFetched String (Result String (List Channel))
     | SearchEditing String
     | SearchDebounced String
     | SearchSubmitting
@@ -224,7 +229,7 @@ type Msg
     | EpisodeQueued Episode
     | EpisodeWatched Id
     | SearchUrlFetched String Url (Result String Feed)
-    | FeaturedFetched (Result Http.Error (List Channel))
+    | FeaturedFetched (Result String (List Channel))
     | DiscoverFeedFetched Url (Result String Feed)
     | MaybeRefreshDiscover (List Channel) Time.Posix
     | LinkClicked Browser.UrlRequest
@@ -315,7 +320,7 @@ update msg model =
                                 )
 
                             Err err ->
-                                ( { model | search = Just { searchState | results = Loadable (Just (Err (httpErrorToString err))) } }
+                                ( { model | search = Just { searchState | results = Loadable (Just (Err err)) } }
                                 , Cmd.none
                                 )
 
@@ -393,15 +398,7 @@ update msg model =
                         ( modelWithChannel, saveCmd ) =
                             withLibrary
                                 (\lib ->
-                                    { lib
-                                        | channels = Dict.insert channelId channel lib.channels
-                                        , episodes =
-                                            if Dict.member channelId lib.episodes then
-                                                lib.episodes
-
-                                            else
-                                                Dict.insert channelId Dict.empty lib.episodes
-                                    }
+                                    { lib | channels = Dict.insert channelId channel lib.channels }
                                 )
                                 model
                     in
@@ -1140,8 +1137,14 @@ viewBody model =
                     ]
                 , div [ class "quick-tags" ]
                     (List.map viewTagLink discoverTags)
-                , viewLoadable (Just SearchSubmitting)
-                    (\channels ->
+                , case searchState.results of
+                    Loadable Nothing ->
+                        div [ class "loading" ] []
+
+                    Loadable (Just (Err err)) ->
+                        viewError (Just SearchSubmitting) err
+
+                    Loadable (Just (Ok channels)) ->
                         if List.isEmpty channels && String.length (String.trim searchState.query) < 2 then
                             text ""
 
@@ -1155,8 +1158,6 @@ viewBody model =
                         else
                             div [ class "autogrid", id "results" ]
                                 (List.map (viewChannelCard (Result.toMaybe model.library)) channels)
-                    )
-                    searchState.results
                 ]
 
         ( _, Just ( rss, loadableFeed ) ) ->
@@ -1346,7 +1347,6 @@ viewLive status =
 viewEpisodeCard : Maybe Library -> Maybe Url -> Episode -> Html Msg
 viewEpisodeCard maybeLib maybeRss episode =
     let
-        -- Build episode number prefix like "S2 E5 · " or "E5 · "
         episodePrefix =
             case ( episode.season, episode.episodeNum ) of
                 ( Just s, Just e ) ->
@@ -1623,19 +1623,6 @@ documentTitle model =
     playingPrefix ++ context
 
 
-viewLoadable : Maybe msg -> (a -> Html msg) -> Loadable a -> Html msg
-viewLoadable retryMsg viewOk loadable =
-    case loadable of
-        Loadable Nothing ->
-            div [ class "loading" ] []
-
-        Loadable (Just (Err err)) ->
-            viewError retryMsg err
-
-        Loadable (Just (Ok a)) ->
-            viewOk a
-
-
 viewError : Maybe msg -> String -> Html msg
 viewError retryMsg err =
     div [ class "error" ]
@@ -1691,25 +1678,6 @@ discoverTags =
 -- ERROR HANDLING
 
 
-httpErrorToString : Http.Error -> String
-httpErrorToString error =
-    case error of
-        Http.BadUrl url ->
-            "Invalid URL: " ++ url
-
-        Http.Timeout ->
-            "Request timed out"
-
-        Http.NetworkError ->
-            "Network error"
-
-        Http.BadStatus status ->
-            "Server error: " ++ String.fromInt status
-
-        Http.BadBody message ->
-            "Data error: " ++ message
-
-
 type FeedFetchError
     = Busy String
     | Failed String
@@ -1734,13 +1702,13 @@ feedResponse res =
                 Err (Failed ("Server error " ++ String.fromInt meta.statusCode ++ ": " ++ body))
 
         Http.BadUrl_ url ->
-            Err (Failed (httpErrorToString (Http.BadUrl url)))
+            Err (Failed ("Invalid URL: " ++ url))
 
         Http.Timeout_ ->
-            Err (Failed (httpErrorToString Http.Timeout))
+            Err (Failed "Expected the server to answer before the timeout, received no answer. Check your connection, then retry.")
 
         Http.NetworkError_ ->
-            Err (Failed (httpErrorToString Http.NetworkError))
+            Err (Failed "Expected to reach the server, received a network error. Check your connection, then retry.")
 
 
 fetchFeed : String -> (Result String Feed -> msg) -> Cmd msg
@@ -1804,15 +1772,14 @@ startSearch query =
     then
         let
             stripped =
-                query
-                    |> String.replace "http://" "https://"
-                    |> (\s ->
-                            if String.startsWith "https://" s then
-                                s
+                if String.startsWith "http://" query then
+                    "https://" ++ String.dropLeft 7 query
 
-                            else
-                                "https://" ++ s
-                       )
+                else if String.startsWith "https://" query then
+                    query
+
+                else
+                    "https://" ++ query
 
             normalized =
                 case String.split "youtube.com/channel/" stripped of
@@ -1843,14 +1810,28 @@ startSearch query =
         ( Loadable Nothing, searchChannels query (ChannelsFetched query) )
 
 
-searchChannels : String -> (Result Http.Error (List Channel) -> Msg) -> Cmd Msg
+searchResponse : Http.Response String -> Result String (List Channel)
+searchResponse res =
+    case feedResponse res of
+        Ok body ->
+            D.decodeString (D.list channelDecoder) body
+                |> Result.mapError (\e -> "Data error: " ++ D.errorToString e)
+
+        Err (Busy e) ->
+            Err e
+
+        Err (Failed e) ->
+            Err e
+
+
+searchChannels : String -> (Result String (List Channel) -> Msg) -> Cmd Msg
 searchChannels query toMsg =
     Http.request
         { method = "GET"
         , headers = []
         , url = "/search?q=" ++ Url.percentEncode query
         , body = Http.emptyBody
-        , expect = Http.expectJson toMsg (D.list channelDecoder)
+        , expect = Http.expectStringResponse toMsg searchResponse
 
         -- NOTE: 15 s, so a hung server or network ends the spinner with an error. Alternative: no timeout, as Http.get has. The spinner then never ends.
         , timeout = Just 15000
@@ -1888,7 +1869,7 @@ isLikelyShort episode =
                 String.toLower episode.description
 
             shortsIndicators =
-                [ "#shorts", "#short", "#learnwithshorts" ]
+                [ "#short", "#learnwithshorts" ]
 
             hasIndicator text =
                 List.any (\indicator -> String.contains indicator text) shortsIndicators
@@ -2195,7 +2176,6 @@ urlDecoder_ str =
     in
     Url.fromString trimmed
         |> Maybe.map Just
-        -- Try with https:// prefix if URL parsing fails
         |> Maybe.withDefault (Url.fromString ("https://" ++ trimmed))
         |> Maybe.map X.succeed
         |> Maybe.withDefault (X.fail ("Invalid URL:" ++ str))
@@ -2475,7 +2455,7 @@ type alias Remix =
 
 
 
--- REVIEW: The decoder builds each YouTube url from an exact host and a checked video id, so no text of the link reaches the iframe. Alternative: keep the parsed Url and test its host. Elm parses the host loosely, and a backslash made "evil.com\\.youtube.com" pass.
+-- REVIEW: The decoder builds each YouTube url from an exact host and a checked video id, so only the link's query reaches the iframe, and only on that host. Alternative: keep the parsed Url and test its host. Elm parses the host loosely, and a backslash made "evil.com\\.youtube.com" pass.
 
 
 type Source

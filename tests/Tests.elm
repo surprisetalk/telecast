@@ -227,6 +227,23 @@ parseHelpers =
                         , Err (Main.Failed "Server error 500: Network error")
                         , Ok "<rss/>"
                         ]
+        , test "searchResponse: an error keeps the server's message, as feedResponse does" <|
+            \_ ->
+                let
+                    meta code =
+                        { url = "/search?q=tag%3A", statusCode = code, statusText = "", headers = Dict.empty }
+                in
+                [ Main.searchResponse (Http.BadStatus_ (meta 400) "Expected a search term or tag:name in q, received \"tag:\". Example: /search?q=rust")
+                , Main.searchResponse (Http.BadStatus_ (meta 503) "<!DOCTYPE html><title>Cloudflare</title>")
+                , Main.searchResponse Http.Timeout_
+                , Main.searchResponse (Http.GoodStatus_ (meta 200) "[]")
+                ]
+                    |> Expect.equal
+                        [ Err "Server error 400: Expected a search term or tag:name in q, received \"tag:\". Example: /search?q=rust"
+                        , Err "Server error: 503"
+                        , Err "Expected the server to answer before the timeout, received no answer. Check your connection, then retry."
+                        , Ok []
+                        ]
         , test "startSearch: a URL-like query that is not a URL fails without a fetch" <|
             \_ ->
                 Main.startSearch "https://"
