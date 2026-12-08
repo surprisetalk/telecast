@@ -1,28 +1,24 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { preferUulfFeedUrl, resolveYoutubeFeedUrl } from "./youtube.ts";
 
-// Fetcher that responds 200 to any HEAD probe (so UULF probes succeed),
-// and returns `body` for GETs.
-const stub = (body: string): typeof fetch =>
-  ((_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "HEAD") return Promise.resolve(new Response(null, { status: 200 }));
-    return Promise.resolve(new Response(body));
-  }) as typeof fetch;
+// Answers a HEAD probe with `head` and a GET with `body`. A head of 404 takes the fallback to the channel_id URL.
+const stub = (body: string, head = 200): typeof fetch =>
+  ((_i: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(init?.method === "HEAD" ? new Response(null, { status: head }) : new Response(body))) as typeof fetch;
 
-// HEAD probe always 404s — exercises the UULF-fallback path.
-const stubNoUulf = (body: string): typeof fetch =>
-  ((_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "HEAD") return Promise.resolve(new Response(null, { status: 404 }));
-    return Promise.resolve(new Response(body));
-  }) as typeof fetch;
-
-Deno.test("preferUulfFeedUrl: probe throws → falls back to channel_id URL", async () => {
-  const f = ((_: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "HEAD") return Promise.reject(new Error("network down"));
-    return Promise.resolve(new Response(""));
-  }) as typeof fetch;
-  const url = await preferUulfFeedUrl("UCabc", f);
-  assertEquals(url, "https://www.youtube.com/feeds/videos.xml?channel_id=UCabc");
+Deno.test("preferUulfFeedUrl: a probe that throws rejects, and a timeout names the URL", async () => {
+  const rows: [string, Error, string][] = [
+    ["network error", new Error("network down"), "network down"],
+    [
+      "timeout",
+      new DOMException("signal timed out", "TimeoutError"),
+      "Timed out after 3000 ms probing https://www.youtube.com/feeds/videos.xml?playlist_id=UULFabc",
+    ],
+  ];
+  for (const [name, err, message] of rows) {
+    const f = (() => Promise.reject(err)) as typeof fetch;
+    await assertRejects(() => preferUulfFeedUrl("UCabc", f), Error, message, name);
+  }
 });
 
 Deno.test("direct /channel/UC... probes UULF and returns playlist_id form", async () => {
@@ -31,7 +27,7 @@ Deno.test("direct /channel/UC... probes UULF and returns playlist_id form", asyn
 });
 
 Deno.test("direct /channel/UC... falls back to channel_id when UULF 404s", async () => {
-  const r = await resolveYoutubeFeedUrl("https://www.youtube.com/channel/UCdBXOyqr8cDshsp7kcKDAkg", stubNoUulf(""));
+  const r = await resolveYoutubeFeedUrl("https://www.youtube.com/channel/UCdBXOyqr8cDshsp7kcKDAkg", stub("", 404));
   assertEquals(r, { url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCdBXOyqr8cDshsp7kcKDAkg" });
 });
 
@@ -68,7 +64,7 @@ Deno.test("/feeds/ URL with channel_id=UC... gets rewritten to playlist_id=UULF.
 
 Deno.test("/feeds/ URL with channel_id=UC... falls back to original on UULF 404", async () => {
   const url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCdBXOyqr8cDshsp7kcKDAkg";
-  const r = await resolveYoutubeFeedUrl(url, stubNoUulf(""));
+  const r = await resolveYoutubeFeedUrl(url, stub("", 404));
   assertEquals(r, { url });
 });
 

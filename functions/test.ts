@@ -293,6 +293,7 @@ Deno.test("parseExplicit", () => {
     { name: "Yes", input: "Yes", expected: true },
     { name: "true", input: "true", expected: true },
     { name: "True", input: "True", expected: true },
+    { name: "explicit", input: "explicit", expected: true },
     { name: "no", input: "no", expected: false },
     { name: "false", input: "false", expected: false },
     { name: "empty string", input: "", expected: false },
@@ -330,21 +331,33 @@ Deno.test("parseDate", () => {
 
 Deno.test("generateEpisodeId", () => {
   const rows: { name: string; input: object; other: object; equal: boolean }[] = [
-    { name: "deterministic for same input", input: { guid: "foo-bar" }, other: { guid: "foo-bar" }, equal: true },
     { name: "different guids differ", input: { guid: "one" }, other: { guid: "two" }, equal: false },
     { name: "guid preferred over id and link", input: { guid: "g" }, other: { guid: "g", id: "i", link: "l" }, equal: true },
   ];
   for (const { name, input, other, equal } of rows) {
     assertEquals(generateEpisodeId(input) === generateEpisodeId(other), equal, name);
   }
-  const id = generateEpisodeId({ guid: { "#text": "from-cdata" } });
-  assert(typeof id === "string" && id.length > 0, "object-valued guid gives a non-empty string");
+  assertEquals(
+    generateEpisodeId({ guid: { "#text": "g", "@_isPermaLink": "false" } }),
+    generateEpisodeId({ guid: "g" }),
+    "guid #text is the key",
+  );
 });
 
 Deno.test("findEpisodeThumbnail", () => {
   const rows: { name: string; input: object; expected: string | null }[] = [
     { name: "itunes:image", input: { "itunes:image": { "@_href": "https://x/1.jpg" } }, expected: "https://x/1.jpg" },
     { name: "media:thumbnail", input: { "media:thumbnail": { "@_url": "https://x/2.jpg" } }, expected: "https://x/2.jpg" },
+    {
+      name: "repeated itunes:image",
+      input: { "itunes:image": [{ "@_href": "https://x/5.jpg" }, { "@_href": "https://x/6.jpg" }] },
+      expected: "https://x/5.jpg",
+    },
+    {
+      name: "repeated media:thumbnail",
+      input: { "media:thumbnail": [{ "@_url": "https://x/7.jpg" }, { "@_url": "https://x/8.jpg" }] },
+      expected: "https://x/7.jpg",
+    },
     {
       name: "media:content with medium=image",
       input: { "media:content": [{ "@_medium": "image", "@_url": "https://x/3.jpg" }] },
@@ -438,8 +451,8 @@ Deno.test("parse: RDF / RSS 1.0 feed", () => {
 
 Deno.test("parse: a feed with no root, or no element that holds its link, throws naming the element", () => {
   const rows = [
-    [HTML_NOT_A_FEED, "Unsupported feed format"],
-    ["", "Unsupported feed format"],
+    [HTML_NOT_A_FEED, "Expected a root <rss>, <feed>, or <RDF> element, received <html>."],
+    ["", "Expected a root <rss>, <feed>, or <RDF> element, received none."],
     [`<rss version="2.0"></rss>`, "Expected <rss> to have a <channel> element, received none."],
     [`<rss version="2.0"><channel/></rss>`, `Expected <rss> to have a <channel> element, received "".`],
     [`<RDF><item><title>x</title></item></RDF>`, "Expected <RDF> to have a <channel> element, received none."],
@@ -667,7 +680,10 @@ dbTest("handleRssProxy: a second fetch updates the title and merges tags without
   const sql = await freshSql();
   const run = async (xml: string) => {
     const cache = await tempCache();
-    await handleRssProxy({ sql, cache, fetcher: mockFetch({ [url]: xmlResponse(xml) }) }, { rssUrl: url });
+    // The UULF probe answers 404, so the resolver keeps the channel_id URL.
+    const uulf = "https://www.youtube.com/feeds/videos.xml?playlist_id=UULFtestchannelid12345";
+    const fetcher = mockFetch({ [uulf]: new Response(null, { status: 404 }), [url]: xmlResponse(xml) });
+    await handleRssProxy({ sql, cache, fetcher }, { rssUrl: url });
   };
   await run(YOUTUBE_XML);
   await sql`update channel set tags = array['zzz', 'youtube']`;
@@ -692,46 +708,23 @@ dbTest("handleRssProxy: a second fetch updates description and thumb and keeps t
   assertEquals(rows.map((r) => ({ ...r })), [{ description: "New words", thumb: "https://example.com/new.jpg", tags: ["keep"] }]);
 });
 
-dbTest("handleRssProxy: upstream non-2xx returns 500 with URL and status in message", async () => {
-  const cache = await tempCache();
+dbTest("handleRssProxy: a 404, a fetch rejection, or a timeout returns 500 naming the URL and the cause", async () => {
   const url = "https://dead.example.com/feed.xml";
-  const sql = pg.sql;
-  const fetcher = mockFetch({ [url]: new Response("not found", { status: 404, statusText: "Not Found" }) });
-  const res = await handleRssProxy({ sql, cache, fetcher }, { rssUrl: url });
-  assertEquals(res.status, 500);
-  const body = await res.text();
-  assertStringIncludes(body, url);
-  assertStringIncludes(body, "404");
-});
-
-dbTest("handleRssProxy: fetch rejection returns 500 with URL and cause", async () => {
-  const cache = await tempCache();
-  const url = "https://broken.example.com/feed.xml";
-  const sql = pg.sql;
-  const fetcher = mockFetch({
-    [url]: () => {
+  const rows: [string, MockFetchRoute, string][] = [
+    ["404", new Response("not found", { status: 404, statusText: "Not Found" }), "404"],
+    ["rejection", () => {
       throw new TypeError("DNS lookup failed");
-    },
-  });
-  const res = await handleRssProxy({ sql, cache, fetcher }, { rssUrl: url });
-  assertEquals(res.status, 500);
-  const body = await res.text();
-  assertStringIncludes(body, url);
-  assertStringIncludes(body, "DNS lookup failed");
-});
-
-dbTest("handleRssProxy: origin timeout returns 500 naming the URL and the timeout in ms", async () => {
-  const cache = await tempCache();
-  const url = "https://slow.example.com/feed.xml";
-  const sql = pg.sql;
-  const fetcher = mockFetch({
-    [url]: () => {
+    }, "DNS lookup failed"],
+    ["timeout", () => {
       throw new DOMException("signal timed out", "TimeoutError");
-    },
-  });
-  const res = await handleRssProxy({ sql, cache, fetcher }, { rssUrl: url });
-  assertEquals(res.status, 500);
-  assertStringIncludes(await res.text(), `Timed out after 15000 ms fetching ${url}`);
+    }, `Timed out after 15000 ms fetching ${url}`],
+  ];
+  for (const [name, route, cause] of rows) {
+    const res = await handleRssProxy({ sql: pg.sql, cache: await tempCache(), fetcher: mockFetch({ [url]: route }) }, { rssUrl: url });
+    const body = await res.text();
+    assertEquals(res.status, 500, `${name}: ${body}`);
+    assert(body.includes(url) && body.includes(cause), `${name}: expected the URL and ${JSON.stringify(cause)}, received ${body}`);
+  }
 });
 
 dbTest("handleRssProxy: HTML body returns 400 with URL and missing-root-element hint", async () => {
@@ -1029,65 +1022,31 @@ Deno.test("sweep: a directory in a cache dir throws naming it", async () => {
   await assertRejects(() => sweep(cache.dir, 0), Error, `Expected only files in ${cache.dir}, found ${cache.dir}/stray. Remove it.`);
 });
 
-Deno.test("handleThumbProxy: upstream non-2xx → fallback SVG + logs status and URL", async () => {
-  const cache = await tempCache();
+Deno.test("handleThumbProxy: a non-2xx, a non-image, a fetch rejection, or a timeout → fallback SVG + logs URL and cause", async () => {
   const thumbUrl = "https://example.com/broken.jpg";
-  const fetcher = mockFetch({ [thumbUrl]: new Response("", { status: 503, statusText: "Service Unavailable" }) });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, thumbUrl);
-  assertStringIncludes(logs[0]!, "503");
-});
-
-Deno.test("handleThumbProxy: non-image content-type → fallback SVG + logs type and URL", async () => {
-  const cache = await tempCache();
-  const thumbUrl = "https://example.com/lies.html";
-  const fetcher = mockFetch({
-    [thumbUrl]: new Response("<html/>", { status: 200, headers: { "content-type": "text/html" } }),
-  });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, thumbUrl);
-  assertStringIncludes(logs[0]!, "text/html");
-});
-
-Deno.test("handleThumbProxy: fetch rejection → fallback SVG + logs cause and URL", async () => {
-  const cache = await tempCache();
-  const thumbUrl = "https://example.com/nope.jpg";
-  const fetcher = mockFetch({
-    [thumbUrl]: () => {
+  const rows: [string, MockFetchRoute, string][] = [
+    ["non-2xx", new Response("", { status: 503, statusText: "Service Unavailable" }), "503"],
+    ["non-image", new Response("<html/>", { status: 200, headers: { "content-type": "text/html" } }), "text/html"],
+    ["rejection", () => {
       throw new TypeError("DNS lookup failed");
-    },
-  });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, thumbUrl);
-  assertStringIncludes(logs[0]!, "DNS lookup failed");
-});
-
-Deno.test("handleThumbProxy: fetch timeout → fallback SVG + logs URL and timeout in ms", async () => {
-  const cache = await tempCache();
-  const thumbUrl = "https://example.com/slow.jpg";
-  const fetcher = mockFetch({
-    [thumbUrl]: () => {
+    }, "DNS lookup failed"],
+    ["timeout", () => {
       throw new DOMException("signal timed out", "TimeoutError");
-    },
-  });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, `Timed out after 10000 ms fetching ${thumbUrl}`);
+    }, `Timed out after 10000 ms fetching ${thumbUrl}`],
+  ];
+  for (const [name, route, cause] of rows) {
+    const { result: res, logs } = await captureConsoleError(async () =>
+      handleThumbProxy({ cache: await tempCache(), fetcher: mockFetch({ [thumbUrl]: route }), reservePixels: () => Promise.resolve() }, {
+        thumbUrl,
+      })
+    );
+    assertEquals(res.headers.get("content-type"), "image/svg+xml", name);
+    assertEquals(logs.length, 1, `${name}: ${JSON.stringify(logs)}`);
+    assert(
+      logs[0]!.includes(thumbUrl) && logs[0]!.includes(cause),
+      `${name}: expected the URL and ${JSON.stringify(cause)}, received ${logs[0]}`,
+    );
+  }
 });
 
 Deno.test("handleThumbProxy: body timeout after headers → fallback SVG + logs URL and timeout in ms", async () => {

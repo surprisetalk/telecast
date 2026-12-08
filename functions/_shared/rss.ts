@@ -195,7 +195,7 @@ export function parseDuration(raw: unknown): number | null {
 
 export function parseExplicit(raw: unknown): boolean | null {
   if (raw === undefined || raw === null) return null;
-  return ["yes", "true"].includes(extractText(raw).toLowerCase());
+  return ["yes", "true", "explicit"].includes(extractText(raw).toLowerCase());
 }
 
 export function parseCategories(raw: unknown): string[] | null {
@@ -232,8 +232,8 @@ export function findEpisodeThumbnail(item: unknown): string | null {
   const image = list(get(item, "media:content")).find((c) => get(c, "@_medium") === "image" || str(get(c, "@_type"))?.startsWith("image/"));
   const enclosure = get(item, "enclosure");
   const enclosureImage = str(get(enclosure, "@_type"))?.startsWith("image/") ? str(get(enclosure, "@_url")) : undefined;
-  return str(get(item, "itunes:image", "@_href")) || str(get(item, "media:thumbnail", "@_url")) || str(get(image, "@_url")) ||
-    enclosureImage || null;
+  return str(get(list(get(item, "itunes:image"))[0], "@_href")) || str(get(list(get(item, "media:thumbnail"))[0], "@_url")) ||
+    str(get(image, "@_url")) || enclosureImage || null;
 }
 
 function extractYoutubeChannelId(feed: unknown): string | null {
@@ -302,12 +302,8 @@ function episodes(xmlText: string, channelId: string): Episode[] {
 }
 
 function generateChannelId(url: unknown): string {
-  try {
-    const urlObj = new URL(String(url));
-    return urlObj.hostname + urlObj.pathname;
-  } catch {
-    return btoa(encodeURIComponent(String(url))).slice(0, 32);
-  }
+  const u = URL.parse(String(url));
+  return u ? u.hostname + u.pathname : btoa(encodeURIComponent(String(url))).slice(0, 32);
 }
 
 // refresh records a throw as a failed channel. The old parser threw for a <channel> that is missing or holds only text, so such a
@@ -423,5 +419,10 @@ function channel(xmlText: string, sourceUrl: string): Channel {
     };
   }
 
-  throw new Error("Unsupported feed format");
+  const roots = xml && typeof xml === "object" ? Object.keys(xml).filter((k) => !k.startsWith("?")).map((k) => `<${k}>`).join(", ") : "";
+  throw new Error(
+    `Expected a root <rss>, <feed>, or <RDF> element, received ${
+      roots || "none"
+    }. The URL is not a feed: check that it points at the RSS or Atom file.`,
+  );
 }

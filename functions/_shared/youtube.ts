@@ -3,10 +3,20 @@ const HANDLE_PAGE_TIMEOUT_MS = 10_000;
 
 export async function preferUulfFeedUrl(ucId: string, fetcher: typeof fetch): Promise<string> {
   const uulf = `https://www.youtube.com/feeds/videos.xml?playlist_id=UULF${ucId.slice(2)}`;
+  // NOTE: A probe that throws fails the resolve, and only a non-ok answer falls back to the channel_id feed. That feed includes Shorts:
+  // refresh would upsert them for good, and the proxy would cache the fallback URL for days. A throw fails one refresh of the channel,
+  // which the next run retries, and the proxy answers 500. Alternative: fall back and log the URL and the error. Shorts then enter on
+  // every network blip.
+  let res: Response;
   try {
-    const res = await fetcher(uulf, { method: "HEAD", signal: AbortSignal.timeout(UULF_PROBE_TIMEOUT_MS) });
-    if (res.ok) return uulf;
-  } catch { /* fall through to channel_id form */ }
+    res = await fetcher(uulf, { method: "HEAD", signal: AbortSignal.timeout(UULF_PROBE_TIMEOUT_MS) });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new Error(`Timed out after ${UULF_PROBE_TIMEOUT_MS} ms probing ${uulf}`);
+    }
+    throw err;
+  }
+  if (res.ok) return uulf;
   return `https://www.youtube.com/feeds/videos.xml?channel_id=${ucId}`;
 }
 

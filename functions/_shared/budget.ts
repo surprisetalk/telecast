@@ -48,7 +48,7 @@ async function reserve(slot: Slot, bytes: number): Promise<void> {
     const state = slot.state;
     // A reserve can wake after its handler returned (fetch timeout, readCapped cap, cancel). Adding then would leak the bytes.
     if (state.kind === "done") throw new Error("done");
-    // The YouTube resolver swallows the first rejection and fetches again. A Busy request stays Busy and logs once.
+    // A handler that catches the refusal and fetches again stays Busy and logs once.
     if (state.kind === "evicted" || state.kind === "refused") {
       slot.state = { kind: "refused", why: state.why };
       throw BUSY;
