@@ -34,10 +34,12 @@ export interface Episode {
 }
 
 // The parser gives an element as an object with attributes under "@_" and text under "#text", a repeated tag as an array, and
-// text as a string, or as a number or boolean when the text parses as one. Its types say any, so the code below reads unknown.
+// text as a string. Its types say any, so the code below reads unknown.
+// The parseTagValue default turns "007" into 7 and "0x1F" into 31, and so gives the guids "0123" and "123" one episode_id.
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "@_",
+  parseTagValue: false,
 });
 
 // RSS 1.0 feeds have the root <rdf:RDF>, and the parser keeps the prefix in the tag name. The code below reads it as <RDF>.
@@ -59,7 +61,7 @@ const str = (node: unknown): string | undefined => (typeof node === "string" ? n
 // fast-xml-parser returns an array for a repeated tag. The first one wins, as in sanitizeText.
 function extractText(raw: unknown): string {
   const node = Array.isArray(raw) ? raw[0] : raw;
-  const text = typeof node === "object" ? get(node, "#text") : String(node);
+  const text = typeof node === "object" ? get(node, "#text") : node;
   if (typeof text !== "string") {
     throw new Error(`Expected text, received ${JSON.stringify(node)?.slice(0, 80)}. The feed is malformed: report it to the publisher.`);
   }
@@ -154,8 +156,9 @@ export function httpsUrl(url: unknown): string | null {
 export function sanitizeText(raw: unknown): string | null {
   // fast-xml-parser returns an array for a repeated tag, and keeps CDATA, or the text of an element with attributes, under "#text".
   const node = Array.isArray(raw) ? raw[0] : raw;
-  if (node === undefined || node === null) return null;
-  let text = String(typeof node === "object" ? get(node, "#text") ?? node : node);
+  const value = typeof node === "object" && node !== null ? get(node, "#text") : node;
+  if (value === undefined || value === null) return null;
+  let text = String(value);
 
   text = text.replace(/<[^>]*>/g, "");
   for (const m of text.matchAll(/&#(?:x([0-9a-f]+)|(\d+));/gi)) {
@@ -206,7 +209,10 @@ export function parseCategories(raw: unknown): string[] | null {
 
 export function parseDate(raw: unknown): Date | null {
   if (!raw) return null;
-  const date = new Date(extractText(raw));
+  const text = extractText(raw);
+  // V8 reads bare digits as a legacy year: "0" gives 2000-01-01 and "1" gives 2001-01-01. A feed that writes 0 means no date.
+  if (/^\s*\d+\s*$/.test(text)) return null;
+  const date = new Date(text);
   return isNaN(date.getTime()) ? null : date;
 }
 
@@ -257,7 +263,6 @@ function episodes(xmlText: string, channelId: string): Episode[] {
   if (extractYoutubeChannelId(feed)) {
     return list(get(feed, "entry")).slice(0, 50).map((item) => ({
       channel_id: channelId,
-      // A video id of digits parses as a number.
       episode_id: get(item, "yt:videoId") ? extractText(get(item, "yt:videoId")) : generateEpisodeId(item),
       title: sanitizeText(get(item, "title")) || "Untitled",
       description: sanitizeText(get(item, "media:group", "media:description")),

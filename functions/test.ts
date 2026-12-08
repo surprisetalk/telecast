@@ -3,7 +3,7 @@
 //
 // Includes a fake fetch and a real Postgres from pgtemp. Caches are real temp dirs.
 
-import { assert, assertEquals, assertExists, assertRejects, assertStringIncludes, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertExists, assertNotEquals, assertRejects, assertStringIncludes, assertThrows } from "@std/assert";
 
 import {
   findEpisodeThumbnail,
@@ -251,9 +251,7 @@ Deno.test("sanitizeText", () => {
     { name: "undefined", input: undefined, expected: null },
     { name: "empty string", input: "", expected: null },
     { name: "blank string", input: "   ", expected: null },
-    { name: "number text", input: 0, expected: "0" },
-    { name: "boolean text", input: false, expected: "false" },
-    { name: "zero text with attributes", input: { "#text": 0, "@_type": "text" }, expected: "0" },
+    { name: "attributes and no text", input: { "@_type": "html" }, expected: null },
   ];
   for (const { name, input, expected } of rows) assertEquals(sanitizeText(input), expected, name);
   assertThrows(() => sanitizeText("a &#99999999; b"), Error, "Numeric entity &#99999999; is out of range");
@@ -311,6 +309,7 @@ Deno.test("parseDate", () => {
     { name: "ISO string", input: "2024-01-15T12:30:45Z", expected: "2024-01-15T12:30:45.000Z" },
     { name: "RFC 2822 string", input: "Mon, 15 Jan 2024 12:30:45 GMT", expected: "2024-01-15T12:30:45.000Z" },
     { name: "invalid string does not throw", input: "not a date", expected: null },
+    { name: "bare digits are no date", input: "0", expected: null },
     { name: "null", input: null, expected: null },
     { name: "undefined", input: undefined, expected: null },
   ];
@@ -480,6 +479,14 @@ Deno.test("parseEpisodes: an <item> that holds only text keeps the episode_id th
   assertEquals(parseEpisodes(xml, "c").map((e) => e.episode_id), ["16jwoz", "16jwoz"]);
 });
 
+Deno.test("parseEpisodes: text that looks like a number stays as written", () => {
+  const xml = `<rss><channel><link>https://a.example/</link>
+    <item><guid>0123</guid><title>007</title></item><item><guid>123</guid><title>0x1F</title></item></channel></rss>`;
+  const [a, b] = parseEpisodes(xml, "c");
+  assertEquals([a?.title, b?.title], ["007", "0x1F"]);
+  assertNotEquals(a?.episode_id, b?.episode_id);
+});
+
 Deno.test("parseEpisodes: an Atom entry with several <link>s keeps its alternate link, as Blogger and WordPress write them", () => {
   const xml = `<feed><title>t</title><link href="https://b.example/"/>
     <entry><title>A</title><link rel="replies" href="https://b.example/a#comments"/><link rel="alternate" href="https://b.example/a"/></entry>
@@ -642,8 +649,8 @@ dbTest("handleSearch: empty results return 200 with empty array", async () => {
 // Handler integration tests — handleRssProxy
 // ==================================================================
 
-function xmlResponse(body: string, status = 200): Response {
-  return new Response(body, { status, headers: { "content-type": "application/xml" } });
+function xmlResponse(body: string): Response {
+  return new Response(body, { headers: { "content-type": "application/xml" } });
 }
 
 dbTest("handleRssProxy: cache hit returns cached body without fetch or database write", async () => {
