@@ -101,15 +101,47 @@ func TestStaleFeed(t *testing.T) {
 	tm, _ = tm.Update(chs("a", "b"))
 	tm, _ = tm.Update(key("enter")) // open a
 	tm, _ = tm.Update(key("esc"))
-	tm, _ = tm.Update(episodesMsg{rss: "a", err: errors.New("boom")})
+	tm, _ = tm.Update(episodesMsg{open: 1, err: errors.New("boom")})
 	if got := tm.(model).err; got != nil {
 		t.Fatalf("expected no error from stale feed a on the channel list, received %v", got)
 	}
 	tm, _ = tm.Update(key("j"))
 	tm, _ = tm.Update(key("enter")) // open b
-	tm, _ = tm.Update(episodesMsg{rss: "a", eps: []episode{{"from a", "https://a.test/x"}}, err: errors.New("boom")})
+	tm, _ = tm.Update(episodesMsg{open: 1, eps: []episode{{"from a", "https://a.test/x"}}, err: errors.New("boom")})
 	if got := tm.(model); len(got.episodes) != 0 || got.err != nil {
 		t.Fatalf("expected no episodes and no error from stale feed a while b loads, received %d episodes and error %v", len(got.episodes), got.err)
+	}
+}
+
+// Open a, esc, open a starts two fetches of one feed. Only the answer for the latest open may change the view: the earlier answer
+// can list more episodes, and the cursor then points past the list of the later answer.
+func TestStaleOpenOfSameFeed(t *testing.T) {
+	n := 0
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if n == 1 {
+			w.Write([]byte(`[{"title":"E1","src":"https://x.test/1"},{"title":"E2","src":"https://x.test/2"},{"title":"E3","src":"https://x.test/3"}]`))
+			return
+		}
+		w.Write([]byte(`[{"title":"E1","src":"https://x.test/1"}]`))
+	}))
+	defer site.Close()
+	var played string
+	var tm tea.Model = model{base: site.URL, exec: func(c *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+		played = c.Args[len(c.Args)-1]
+		return func() tea.Msg { return cb(nil) }
+	}}
+	tm, _ = tm.Update(channelsMsg{channels: []channel{{"a", "https://a.test/f"}}})
+	tm, first := tm.Update(key("enter"))
+	tm, _ = tm.Update(key("esc"))
+	tm, second := tm.Update(key("enter"))
+	tm, _ = tm.Update(first())
+	tm, _ = tm.Update(key("j"))
+	tm, _ = tm.Update(key("j"))
+	tm, _ = tm.Update(second())
+	tm = run(tm, key("enter"))
+	if got := tm.(model); len(got.episodes) != 1 || got.err != nil || played != "https://x.test/1" {
+		t.Fatalf("expected 1 episode from the latest open and E1 played, received %d episodes, error %v, played %q", len(got.episodes), got.err, played)
 	}
 }
 
@@ -150,30 +182,23 @@ func TestDecodeChannels(t *testing.T) {
 	}
 }
 
-// A failed /search leaves the list empty. Esc there must not hide the reason.
+// A failed /search leaves the list empty. Esc there must not hide the reason. Errors may quote server text: an escape sequence in
+// one must not reach the terminal.
 func TestEscKeepsChannelError(t *testing.T) {
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", 500) }))
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down\x1b[2J", 500) }))
 	defer site.Close()
 	m := model{base: site.URL}
 	tm := run(m, m.Init()())
 	tm, _ = tm.Update(key("esc"))
-	if v := tm.View(); !strings.Contains(v, "expected status 200") {
-		t.Fatalf("expected the /search error to stay after esc, received:\n%s", v)
+	if v := tm.View(); !strings.Contains(v, "expected status 200") || strings.ContainsAny(v, "\x1b\x07") {
+		t.Fatalf("expected the /search error to stay after esc, with no control characters, received:\n%q", v)
 	}
 }
 
 func feedFrom(t *testing.T, body string) tea.Msg {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
 	t.Cleanup(site.Close)
-	return model{base: site.URL}.fetchEpisodes(channel{RSS: "r"})()
-}
-
-// Errors may quote server text: an escape sequence in one must not reach the terminal.
-func TestViewStripsControlCharsInErrors(t *testing.T) {
-	v := model{channels: []channel{{"x", "https://x.test"}}, err: errors.New("bad\x1b[2J")}.View()
-	if strings.ContainsAny(v, "\x1b\x07") {
-		t.Fatalf("expected no control characters in View, received %q", v)
-	}
+	return model{base: site.URL}.fetchEpisodes(channel{RSS: "r"}, 0)()
 }
 
 // A list taller than the terminal must keep the cursor row on screen. The failure count takes two lines, and the list must still fit
@@ -223,7 +248,7 @@ func TestPlayErrorHasContext(t *testing.T) {
 	}}
 	tm, _ = tm.Update(chs("a"))
 	tm, _ = tm.Update(key("enter"))
-	tm, _ = tm.Update(episodesMsg{rss: "a", eps: []episode{{"E", "https://x.test/a.mp3"}}})
+	tm, _ = tm.Update(episodesMsg{open: 1, eps: []episode{{"E", "https://x.test/a.mp3"}}})
 	tm = run(tm, key("enter"))
 	if got := tm.(model).err; got == nil || !strings.Contains(got.Error(), "https://x.test/a.mp3") {
 		t.Fatalf("expected an error naming the src, received %v", got)

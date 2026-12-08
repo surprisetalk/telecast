@@ -57,6 +57,7 @@ type model struct {
 	episodes []episode
 	badChs   int      // channels that failed to decode
 	badEps   int      // episodes of the picked channel that failed to decode
+	opens    int      // channel opens so far; the latest one names the fetch that the view waits for
 	picked   *channel // nil while the channel list shows
 	cursor   int
 	err      error
@@ -70,12 +71,14 @@ type channelsMsg struct {
 	err      error
 }
 
-// rss names the feed asked for, so a late answer or error for a channel the user left is dropped.
+// open names the channel open that asked, so a late answer or error for an open the user left is dropped.
+// NOTE: Key the answer by open count. Alternative: key it by feed URL. Then open a, esc, open a accepts both answers, and the earlier
+// answer can list more episodes than the view ends with.
 type episodesMsg struct {
-	rss string
-	eps []episode
-	bad int
-	err error
+	open int
+	eps  []episode
+	bad  int
+	err  error
 }
 type playedMsg struct{ err error }
 
@@ -124,18 +127,18 @@ func (m model) Init() tea.Cmd {
 	}
 }
 
-func (m model) fetchEpisodes(c channel) tea.Cmd {
+func (m model) fetchEpisodes(c channel, open int) tea.Cmd {
 	return func() tea.Msg {
-		// Same encoding as Elm Url.percentEncode: ":" and "/" escaped, space as %20.
+		// server.ts decodes the path with decodeURIComponent, which keeps "+", so a space goes as %20.
 		body, err := get(m.base + "/episodes/" + strings.ReplaceAll(url.QueryEscape(c.RSS), "+", "%20"))
 		if err != nil {
-			return episodesMsg{rss: c.RSS, err: err}
+			return episodesMsg{open: open, err: err}
 		}
 		var raw []rawEpisode
 		if err := json.Unmarshal(body, &raw); err != nil {
-			return episodesMsg{rss: c.RSS, err: fmt.Errorf("expected a JSON array of episodes from /episodes/ for %s, received %w", c.RSS, err)}
+			return episodesMsg{open: open, err: fmt.Errorf("expected a JSON array of episodes from /episodes/ for %s, received %w", c.RSS, err)}
 		}
-		msg := episodesMsg{rss: c.RSS}
+		msg := episodesMsg{open: open}
 		// REVIEW: An item that fails is dropped and counted under the list. Alternative: show it with the bad characters replaced. It hides which feeds are broken.
 		for _, r := range raw {
 			// REVIEW: Play the enclosure URL, else the page link (mpv hands YouTube links to yt-dlp). Alternative: skip episodes without an enclosure. It hides every YouTube channel.
@@ -169,7 +172,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case channelsMsg:
 		m.channels, m.badChs, m.err = msg.channels, msg.bad, msg.err
 	case episodesMsg:
-		if m.picked != nil && m.picked.RSS == msg.rss {
+		if m.picked != nil && m.opens == msg.open {
 			m.episodes, m.badEps, m.err = msg.eps, msg.bad, msg.err
 		}
 	case playedMsg:
@@ -197,8 +200,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.picked == nil {
 				c := m.channels[m.cursor]
-				m.picked, m.cursor = &c, 0
-				return m, m.fetchEpisodes(c)
+				m.picked, m.cursor, m.opens = &c, 0, m.opens+1
+				return m, m.fetchEpisodes(c, m.opens)
 			}
 			src := m.episodes[m.cursor].Src
 			return m, m.exec(exec.Command("mpv", "--", src), func(err error) tea.Msg {
