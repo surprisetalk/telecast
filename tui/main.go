@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const baseURL = "https://telecast.company"
@@ -59,6 +60,7 @@ type model struct {
 	picked   *channel // nil while the channel list shows
 	cursor   int
 	err      error
+	width    int // 0 until the terminal reports its size
 	height   int // 0 until the terminal reports its size
 }
 
@@ -163,7 +165,7 @@ func (m model) rows() int {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.height = msg.Height
+		m.width, m.height = msg.Width, msg.Height
 	case channelsMsg:
 		m.channels, m.badChs, m.err = msg.channels, msg.bad, msg.err
 	case episodesMsg:
@@ -226,14 +228,27 @@ func (m model) View() string {
 			titles = append(titles, e.Title)
 		}
 	}
-	// 6 lines of header, error and footer stay, plus 2 for the failure count; the rest scrolls with the cursor.
-	reserved := 6
+	var e string
+	if m.err != nil {
+		// Replace every control character. Errors may quote feed or server text.
+		e = "error: " + strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, m.err.Error())
+		// bubbletea cuts each line at the terminal width, so a long error would lose what it received and its fix.
+		if m.width > 0 {
+			e = ansi.Wrap(e, m.width, "")
+		}
+	}
+	// 6 lines of header, error and footer stay, plus the error's extra lines and 2 for the failure count; the rest scrolls with the cursor.
+	reserved := 6 + strings.Count(e, "\n")
 	if bad > 0 {
 		reserved += 2
 	}
 	lo, hi := 0, len(titles)
-	if h := m.height - reserved; m.height > 0 && h < hi && hi > 0 {
-		h = max(h, 1)
+	if h := max(m.height-reserved, 1); m.height > 0 && h < hi {
 		lo = min(max(m.cursor-h/2, 0), len(titles)-h)
 		hi = lo + h
 	}
@@ -248,13 +263,7 @@ func (m model) View() string {
 		fmt.Fprintf(&b, "\n%d items failed to decode (bad title or non-http(s) URL)\n", bad)
 	}
 	if m.err != nil {
-		// Replace every control character. Errors may quote feed or server text.
-		b.WriteString("\nerror: " + strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, m.err.Error()) + "\n")
+		b.WriteString("\n" + e + "\n")
 	}
 	b.WriteString("\nenter play/open, esc back, q quit")
 	return b.String()

@@ -97,7 +97,7 @@ func chs(titles ...string) channelsMsg {
 
 // A late answer for a feed the user left must not touch the screen they are on: not on the channel list, not in another feed.
 func TestStaleFeed(t *testing.T) {
-	var tm tea.Model = model{base: "x"}
+	var tm tea.Model = model{}
 	tm, _ = tm.Update(chs("a", "b"))
 	tm, _ = tm.Update(key("enter")) // open a
 	tm, _ = tm.Update(key("esc"))
@@ -177,36 +177,48 @@ func TestViewStripsControlCharsInErrors(t *testing.T) {
 }
 
 // A list taller than the terminal must keep the cursor row on screen. The failure count takes two lines, and the list must still fit
-// with it and an error showing.
+// with it and an error showing. An error wider than the terminal must wrap, so its end shows.
 func TestViewScrollsToCursor(t *testing.T) {
 	var titles []string
 	for i := 0; i < 50; i++ {
 		titles = append(titles, fmt.Sprintf("ch%d", i))
 	}
 	chans := chs(titles...).channels
+	long := errors.New("expected status 200 from https://telecast.company/search?q=tag%3Afeatured, received 500: the server is down, retry later")
 	for _, c := range []struct {
-		m      model
-		height int
+		m             model
+		width, height int
 	}{
-		{model{channels: chans}, 8},
-		{model{channels: chans, badChs: 3, err: errors.New("boom")}, 12},
+		{model{channels: chans}, 80, 8},
+		{model{channels: chans, badChs: 3, err: errors.New("boom")}, 80, 12},
+		{model{channels: chans, err: long}, 40, 12},
 	} {
 		var tm tea.Model = c.m
-		tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: c.height})
+		tm, _ = tm.Update(tea.WindowSizeMsg{Width: c.width, Height: c.height})
 		for i := 0; i < 30; i++ {
 			tm, _ = tm.Update(key("j"))
 		}
 		v := tm.View()
-		// bubbletea splits the view on "\n" and drops the top lines past the height, so a trailing "\n" counts as a line.
-		if n := len(strings.Split(v, "\n")); n > c.height || !strings.HasPrefix(v, "telecast: featured\n") || !strings.Contains(v, "> ch30\n") {
+		// bubbletea splits the view on "\n", drops the top lines past the height, and cuts each line at the width. A trailing "\n"
+		// counts as a line. The test text is ASCII, so len is the width.
+		lines := strings.Split(v, "\n")
+		if n := len(lines); n > c.height || !strings.HasPrefix(v, "telecast: featured\n") || !strings.Contains(v, "> ch30\n") {
 			t.Fatalf("expected at most %d lines with title and cursor row ch30, received %d lines:\n%s", c.height, n, v)
+		}
+		for _, l := range lines {
+			if len(l) > c.width {
+				t.Fatalf("expected each line within %d columns, received %d columns: %q\n%s", c.width, len(l), l, v)
+			}
+		}
+		if c.m.err == long && !strings.Contains(v, "later") {
+			t.Fatalf("expected the end of the error to show, received:\n%s", v)
 		}
 	}
 }
 
 // mpv failing must say what was expected and what to do.
 func TestPlayErrorHasContext(t *testing.T) {
-	var tm tea.Model = model{base: "x", exec: func(c *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+	var tm tea.Model = model{exec: func(c *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
 		return func() tea.Msg { return cb(errors.New("exit status 2")) }
 	}}
 	tm, _ = tm.Update(chs("a"))
