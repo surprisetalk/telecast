@@ -3,7 +3,6 @@
    every color decision. Alternative: web fonts. They add a network request and a third-party dependency on each load. */
 
 :root {
-  color-scheme: dark;
   scrollbar-color: #333 #000;
 }
 
@@ -105,7 +104,6 @@ input::placeholder {
   color: #999;
 }
 
-/* Layout */
 .cols {
   display: flex;
   align-items: center;
@@ -120,14 +118,15 @@ input::placeholder {
 
 #body {
   min-height: 100dvh;
-  overflow-x: hidden;
+  overflow-x: clip;
   gap: 0;
 }
 
 #search,
 #channel,
 #my-feed,
-#history {
+#history,
+#remix-error {
   width: 100%;
   max-width: 1600px;
   margin-inline: auto;
@@ -135,11 +134,10 @@ input::placeholder {
   gap: 3rem;
 }
 
-/* Header */
 header.cols {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 1;
   justify-content: space-between;
   min-height: 64px;
   padding: 0 3rem;
@@ -166,14 +164,27 @@ header span {
   flex-shrink: 0;
 }
 
+header a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 44px;
+}
+
 a.header-action {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
   padding: 0 0.5rem;
 }
 
-/* Player */
+#player,
+#player-info,
+.player-error,
+.remix-stage,
+.remix-note-list {
+  width: 100%;
+  max-width: 1160px;
+  margin-inline: auto;
+}
+
 #player-section {
   gap: 0;
   border-bottom: 1px solid #333;
@@ -181,10 +192,7 @@ a.header-action {
 
 #player {
   display: block;
-  width: 100%;
-  max-width: 1160px;
   max-height: 74vh;
-  margin-inline: auto;
   aspect-ratio: 16 / 9;
   background: #000;
   border: none;
@@ -197,9 +205,6 @@ audio#player {
 }
 
 #player-info {
-  width: 100%;
-  max-width: 1160px;
-  margin-inline: auto;
   padding: 2rem 3rem 3rem;
 }
 
@@ -225,9 +230,6 @@ audio#player {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  width: 100%;
-  max-width: 1160px;
-  margin-inline: auto;
   padding: 2rem 3rem;
 }
 
@@ -257,7 +259,6 @@ audio#player {
   border-color: #999;
 }
 
-/* Search and tags */
 #search-input {
   flex: 1;
   font-size: 1.25rem;
@@ -279,6 +280,10 @@ audio#player {
   border: 1px solid #333;
 }
 
+a.tag {
+  min-height: 44px;
+}
+
 a.tag:hover {
   color: #000;
   background: #fff;
@@ -286,7 +291,6 @@ a.tag:hover {
   text-decoration: none;
 }
 
-/* Grid and cards */
 .autogrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -298,7 +302,7 @@ a.tag:hover {
 }
 
 .episode-card-dimmed > .episode-card {
-  opacity: 0.6;
+  opacity: 0.8;
 }
 
 .episode-card-dimmed > .episode-card:hover {
@@ -427,9 +431,7 @@ button.card-action {
   flex-shrink: 0;
   width: 2rem;
   min-height: 2rem;
-  height: 2rem;
   padding: 0;
-  line-height: 1;
 }
 
 .card-action::after {
@@ -438,7 +440,6 @@ button.card-action {
   inset: -6px;
 }
 
-/* Channel page */
 .channel-header {
   gap: 1.5rem;
 }
@@ -493,7 +494,6 @@ button.card-action {
   font-size: 1.25rem;
 }
 
-/* States */
 .loading {
   display: flex;
   align-items: center;
@@ -570,9 +570,6 @@ button.card-action {
 
 .remix-stage {
   position: relative;
-  width: 100%;
-  max-width: 1160px;
-  margin-inline: auto;
 }
 
 .remix-overlay {
@@ -589,8 +586,6 @@ button.card-action {
 }
 
 .remix-note-list {
-  max-width: 1160px;
-  margin-inline: auto;
   padding: 1.5rem 3rem;
   font-variant-numeric: tabular-nums;
 }
@@ -599,11 +594,6 @@ button.card-action {
   width: 100%;
 }
 
-#remix-error {
-  padding: 3rem;
-}
-
-/* Responsive */
 @media (max-width: 1199px) {
   .autogrid {
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -621,7 +611,8 @@ button.card-action {
   #search,
   #channel,
   #my-feed,
-  #history {
+  #history,
+  #remix-error {
     padding: 1.5rem 1rem 4rem;
     gap: 2rem;
   }
