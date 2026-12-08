@@ -201,7 +201,7 @@ libraryCodecs =
 parseHelpers : Test
 parseHelpers =
     describe "Pure parse helpers"
-        [ test "feedResponse: only a 503 is Busy, and it keeps the body that says what is loading" <|
+        [ test "feedResponse: only a 503 is Busy, and each error keeps the server's message" <|
             \_ ->
                 let
                     meta code =
@@ -215,7 +215,7 @@ parseHelpers =
                     |> Expect.equal
                         [ Err (Main.Busy "Busy: 40 MB in flight. Retry in a few seconds.")
                         , Err (Main.Busy "Server error: 503")
-                        , Err (Main.Failed (Http.BadStatus 500))
+                        , Err (Main.Failed "Server error 500: Network error")
                         , Ok "<rss/>"
                         ]
         , test "startSearch: a URL-like query that is not a URL fails without a fetch" <|
@@ -571,6 +571,13 @@ feedDecoders =
                     , \_ -> Main.viewLive (Just Main.Pending) |> Query.fromHtml |> Query.has [ Sel.class "pending", Sel.text "UPCOMING" ]
                     , \_ -> Main.viewEpisodeCard Nothing Nothing { ep | live = Just Main.Live } |> Query.fromHtml |> Query.has [ Sel.class "live-label" ]
                     , \_ -> Main.viewEpisodeCard Nothing Nothing ep |> Query.fromHtml |> Query.hasNot [ Sel.class "live-label" ]
+                    ]
+                    ()
+        , test "a channel card offers subscribe only when the library loaded" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Main.viewChannelCard (Just emptyLibrary) sampleChannel |> Query.fromHtml |> Query.has [ Sel.class "card-action" ]
+                    , \_ -> Main.viewChannelCard Nothing sampleChannel |> Query.fromHtml |> Query.hasNot [ Sel.class "card-action" ]
                     ]
                     ()
         , test "feedDecoder parses a YouTube channel feed and flags a /shorts/ link as isShort" <|

@@ -73,7 +73,7 @@ type alias SearchState =
 
 type alias Feed =
     { channel : Channel
-    , episodes : Dict String Episode -- keyed by episode src URL
+    , episodes : Dict String Episode -- keyed by episode ID
     }
 
 
@@ -248,8 +248,11 @@ update msg model =
     case msg of
         FeedFetched rssUrl (Ok feed) ->
             let
+                c =
+                    (\ch -> { ch | rss = rssUrl }) feed.channel
+
                 correctedFeed =
-                    { feed | channel = (\c -> { c | rss = rssUrl }) feed.channel }
+                    { channel = c, episodes = Dict.map (\_ ep -> enrichEpisodeWith c ep) feed.episodes }
 
                 isStale =
                     case model.channel of
@@ -746,7 +749,6 @@ refreshChannel rss feed lib =
             Dict.get rss lib.episodes
                 |> Maybe.withDefault Dict.empty
 
-        -- Find new episodes: in feed but not in stored episodes and not watched.
         -- A channel with no stored episodes (its first fetch failed, or the page closed before it landed) gets the first fetch's 3, not its whole back catalog.
         newEpisodes =
             if Dict.isEmpty existingEpisodes then
@@ -926,7 +928,6 @@ route url modelIn =
             in
             case model.channel of
                 Just ( currentRss, _ ) ->
-                    -- Same channel, just update episode
                     if Url.toString currentRss == rss then
                         ( { channelModel | episode = episodeId }, Cmd.none )
 
@@ -939,48 +940,39 @@ route url modelIn =
 
 loadChannel : String -> Maybe Id -> Model -> ( Model, Cmd Msg )
 loadChannel rss episodeId model =
-    case ( Url.fromString rss, model.library ) of
-        ( Just rssUrl, Ok lib ) ->
-            case Dict.get rss lib.channels of
-                Just channel ->
-                    let
-                        episodes =
-                            Dict.get rss lib.episodes
-                                |> Maybe.withDefault Dict.empty
-                    in
-                    if Dict.isEmpty episodes then
-                        -- Subscribed but no episodes cached (e.g. subscribed from search) - fetch feed
-                        ( { model
-                            | channel = Just ( rssUrl, Loadable Nothing )
-                            , search = Nothing
-                            , episode = episodeId
-                          }
-                        , fetchFeed rss (FeedFetched rssUrl)
-                        )
+    case Url.fromString rss of
+        Just rssUrl ->
+            let
+                -- A channel subscribed from search has no cached episodes, so it fetches like an unsubscribed one.
+                cached =
+                    Result.toMaybe model.library
+                        |> Maybe.andThen
+                            (\lib ->
+                                Maybe.map2 Feed
+                                    (Dict.get rss lib.channels)
+                                    (Dict.get rss lib.episodes
+                                        |> Maybe.andThen
+                                            (\eps ->
+                                                if Dict.isEmpty eps then
+                                                    Nothing
 
-                    else
-                        ( { model
-                            | channel = Just ( rssUrl, Loadable (Just (Ok { channel = channel, episodes = episodes })) )
-                            , search = Nothing
-                            , episode = episodeId
-                          }
-                        , Cmd.none
-                        )
+                                                else
+                                                    Just eps
+                                            )
+                                    )
+                            )
+            in
+            case cached of
+                Just feed ->
+                    ( { model | channel = Just ( rssUrl, Loadable (Just (Ok feed)) ), search = Nothing, episode = episodeId }, Cmd.none )
 
                 Nothing ->
-                    ( { model
-                        | channel = Just ( rssUrl, Loadable Nothing )
-                        , search = Nothing
-                        , episode = episodeId
-                      }
+                    ( { model | channel = Just ( rssUrl, Loadable Nothing ), search = Nothing, episode = episodeId }
                     , fetchFeed rss (FeedFetched rssUrl)
                     )
 
-        ( Nothing, _ ) ->
+        Nothing ->
             ( { model | search = Nothing, channel = Nothing }, Cmd.none )
-
-        _ ->
-            ( model, Cmd.none )
 
 
 
@@ -1083,13 +1075,9 @@ view model =
                                     String.contains "/download/videos/" srcStr
 
                                 peerTubeEmbedUrl =
-                                    if isPeerTubeDownload then
-                                        episode.id
-                                            |> String.replace "/w/" "/videos/embed/"
-                                            |> String.replace "/videos/watch/" "/videos/embed/"
-
-                                    else
-                                        ""
+                                    episode.id
+                                        |> String.replace "/w/" "/videos/embed/"
+                                        |> String.replace "/videos/watch/" "/videos/embed/"
 
                                 path =
                                     String.toLower episode.src.path
@@ -1239,16 +1227,13 @@ viewBody model =
                             episodesToShow =
                                 myFeedEpisodes model.feedSnapshot model.refreshing lib
 
-                            subscribed =
-                                lib.channels |> Dict.keys |> Set.fromList
-
                             fillEpisodes =
                                 lib.discover
                                     |> List.filter
                                         (\d ->
                                             not (Set.member d.episode.id lib.watched)
                                                 && not (Dict.member d.episode.id lib.queue)
-                                                && not (Set.member (Url.toString d.rss) subscribed)
+                                                && not (Dict.member (Url.toString d.rss) lib.channels)
                                         )
                                     |> List.take (max 0 (30 - List.length episodesToShow))
 
@@ -1479,9 +1464,6 @@ viewChannelCard maybeLib channel =
 
         displayCount =
             channelEpisodeCount channel.episodeCount libEpisodes
-
-        subscribed =
-            maybeLib |> Maybe.map (.channels >> Dict.member rss) |> Maybe.withDefault False
     in
     div [ class "channel-card" ]
         [ a [ href ("/" ++ Url.percentEncode rss) ]
@@ -1525,11 +1507,16 @@ viewChannelCard maybeLib channel =
             ]
         , div [ class "channel-info" ]
             [ div [ class "channel-title-row" ]
-                [ if subscribed then
-                    button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
+                [ case maybeLib of
+                    Nothing ->
+                        text ""
 
-                  else
-                    button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
+                    Just lib ->
+                        if Dict.member rss lib.channels then
+                            button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
+
+                        else
+                            button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
                 , a [ href ("/" ++ Url.percentEncode rss), class "channel-title" ] [ text channel.title ]
                 ]
             , case channel.author of
@@ -1581,13 +1568,11 @@ channelThumbWithFallback channelThumb episodes =
                 allEpisodes =
                     Dict.values episodes
 
-                -- Prefer non-Shorts episodes for channel thumbnails
                 nonShortsThumbs =
                     allEpisodes
                         |> List.filter (isLikelyShort >> not)
                         |> List.filterMap episodeThumbnail
 
-                -- Fallback to any episode thumbnail if all are Shorts
                 anyThumb =
                     allEpisodes |> List.filterMap episodeThumbnail
             in
@@ -1727,7 +1712,7 @@ httpErrorToString error =
 
 type FeedFetchError
     = Busy String
-    | Failed Http.Error
+    | Failed String
 
 
 feedResponse : Http.Response String -> Result FeedFetchError String
@@ -1746,16 +1731,16 @@ feedResponse res =
                     Err (Busy "Server error: 503")
 
             else
-                Err (Failed (Http.BadStatus meta.statusCode))
+                Err (Failed ("Server error " ++ String.fromInt meta.statusCode ++ ": " ++ body))
 
         Http.BadUrl_ url ->
-            Err (Failed (Http.BadUrl url))
+            Err (Failed (httpErrorToString (Http.BadUrl url)))
 
         Http.Timeout_ ->
-            Err (Failed Http.Timeout)
+            Err (Failed (httpErrorToString Http.Timeout))
 
         Http.NetworkError_ ->
-            Err (Failed Http.NetworkError)
+            Err (Failed (httpErrorToString Http.NetworkError))
 
 
 fetchFeed : String -> (Result String Feed -> msg) -> Cmd msg
@@ -1795,7 +1780,7 @@ fetchFeed rss toMsg =
                             body
 
                         Failed e ->
-                            httpErrorToString e
+                            e
                 )
                 >> Result.andThen (X.run feedDecoder)
                 >> toMsg
@@ -1928,30 +1913,25 @@ episodeUrl maybeRss id =
 
 recordPlayback : ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
 recordPlayback ( model, cmd ) =
-    case ( model.episode, findSelectedEpisode model.episode model.channel model.library ) of
-        ( Just epId, Just ( episode, _ ) ) ->
-            case model.library of
-                Ok lib ->
-                    let
-                        withoutDup =
-                            List.filter (\e -> e.id /= epId) lib.watchHistory
+    case ( findSelectedEpisode model.episode model.channel model.library, model.library ) of
+        ( Just ( episode, _ ), Ok lib ) ->
+            let
+                withoutDup =
+                    List.filter (\e -> e.id /= episode.id) lib.watchHistory
 
-                        newHistory =
-                            (episode :: withoutDup) |> List.take 50
+                newHistory =
+                    (episode :: withoutDup) |> List.take 50
 
-                        newLib =
-                            { lib | watchHistory = newHistory, watched = Set.insert epId lib.watched }
-                    in
-                    if List.head lib.watchHistory |> Maybe.map .id |> (==) (Just epId) then
-                        ( model, cmd )
+                newLib =
+                    { lib | watchHistory = newHistory, watched = Set.insert episode.id lib.watched }
+            in
+            if List.head lib.watchHistory |> Maybe.map .id |> (==) (Just episode.id) then
+                ( model, cmd )
 
-                    else
-                        ( { model | library = Ok newLib }
-                        , Cmd.batch [ cmd, librarySaving (libraryEncoder newLib) ]
-                        )
-
-                _ ->
-                    ( model, cmd )
+            else
+                ( { model | library = Ok newLib }
+                , Cmd.batch [ cmd, librarySaving (libraryEncoder newLib) ]
+                )
 
         _ ->
             ( model, cmd )
