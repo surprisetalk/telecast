@@ -47,7 +47,6 @@ sampleChannel =
     , description = "A sample"
     , thumb = Just thumbUrl
     , rss = exampleUrl
-    , updatedAt = "2024-01-01T00:00:00Z"
     , author = Just "Author"
     , episodeCount = Just 10
     , categories = Just [ "Tech" ]
@@ -68,11 +67,7 @@ sampleEpisode id =
     , season = Just 1
     , episodeNum = Just 1
     , channelTitle = Just "Sample Channel"
-    , channelThumb = Just thumbUrl
     , isShort = False
-    , viewCount = Nothing
-    , fileSizeBytes = Nothing
-    , isExplicit = False
     , live = Nothing
     }
 
@@ -183,7 +178,6 @@ libraryCodecs =
                     , ( "thumb", E.null )
                     , ( "episode_thumb", E.string "https://ep.example.com/t.jpg" )
                     , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    , ( "updated_at", E.string "2024-01-01T00:00:00Z" )
                     ]
                     |> D.decodeValue Main.channelDecoder
                     |> Result.map (.thumb >> Maybe.map Url.toString)
@@ -196,7 +190,6 @@ libraryCodecs =
                     , ( "thumb", E.string "https://primary.example.com/t.jpg" )
                     , ( "episode_thumb", E.string "https://fallback.example.com/t.jpg" )
                     , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    , ( "updated_at", E.string "2024-01-01T00:00:00Z" )
                     ]
                     |> D.decodeValue Main.channelDecoder
                     |> Result.map (.thumb >> Maybe.map Url.toString)
@@ -208,7 +201,6 @@ libraryCodecs =
                     , ( "description", E.string "d" )
                     , ( "thumb", E.null )
                     , ( "rss", E.string "https://ex.example.com/f.xml" )
-                    , ( "updated_at", E.string "2024-01-01T00:00:00Z" )
                     ]
                     |> D.decodeValue Main.channelDecoder
                     |> Result.map .thumb
@@ -272,24 +264,16 @@ parseHelpers =
                         , Err (Main.Failed (Http.BadStatus 500))
                         , Ok "<rss/>"
                         ]
-        , test "parseDuration: HH:MM:SS" <|
-            \_ -> Main.parseDuration "01:02:03" |> Expect.equal 3723
-        , test "parseDuration: MM:SS" <|
-            \_ -> Main.parseDuration "45:30" |> Expect.equal 2730
-        , test "parseDuration: raw seconds" <|
-            \_ -> Main.parseDuration "90" |> Expect.equal 90
-        , test "parseDuration: garbage yields 0" <|
-            \_ -> Main.parseDuration "garbage" |> Expect.equal 0
-        , test "isExplicitValue: true/yes/1 are truthy" <|
+        , test "parseDuration: HH:MM:SS, MM:SS, and raw seconds" <|
             \_ ->
-                [ "true", "yes", "1", "TRUE", "Yes" ]
-                    |> List.map Main.isExplicitValue
-                    |> Expect.equal [ True, True, True, True, True ]
-        , test "isExplicitValue: false/no/0/other are falsy" <|
+                [ "01:02:03", "45:30", "90" ]
+                    |> List.map Main.parseDuration
+                    |> Expect.equal [ Just 3723, Just 2730, Just 90 ]
+        , test "parseDuration: empty, garbage, and a bad segment yield Nothing" <|
             \_ ->
-                [ "false", "no", "0", "", "nope" ]
-                    |> List.map Main.isExplicitValue
-                    |> Expect.equal [ False, False, False, False, False ]
+                [ "", "garbage", "1:xx:30", "1:2:3:4" ]
+                    |> List.map Main.parseDuration
+                    |> Expect.equal [ Nothing, Nothing, Nothing, Nothing ]
         , test "episodeUrl: with rss builds encoded URL" <|
             \_ ->
                 Main.episodeUrl (Just exampleUrl) "ep1"
@@ -360,6 +344,11 @@ navigation =
                 Main.findSelectedEpisode (Just "ep1") Nothing loadedLib
                     |> Maybe.map (Tuple.first >> .id)
                     |> Expect.equal (Just "ep1")
+        , test "findSelectedEpisode: falls back to watch history for an unsubscribed episode" <|
+            \_ ->
+                Main.findSelectedEpisode (Just "hist-1") Nothing (Main.Loadable (Just (Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] })))
+                    |> Maybe.map (Tuple.mapFirst .id)
+                    |> Expect.equal (Just ( "hist-1", Nothing ))
         , test "findSelectedEpisode: unknown episode id → Nothing" <|
             \_ ->
                 Main.findSelectedEpisode (Just "who-knows") Nothing loadedLib
@@ -540,11 +529,19 @@ feedDecoders =
                 X.run Main.feedDecoder podcastXml
                     |> Result.map (\f -> f.episodes |> Dict.values |> List.filterMap .durationSeconds |> List.sort)
                     |> Expect.equal (Ok [ 2730, 3723 ])
-        , test "podcast feed: explicit=no decodes to False" <|
+        , test "podcast feed: a padded season parses, and a bad episode number or duration decodes to Nothing" <|
             \_ ->
-                X.run Main.feedDecoder podcastXml
-                    |> Result.map (\f -> f.episodes |> Dict.get "pod-ep-1" |> Maybe.map .isExplicit)
-                    |> Expect.equal (Ok (Just False))
+                X.run Main.feedDecoder
+                    """<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+  <title>S</title><link>https://s.example/</link>
+  <item>
+    <guid>s-1</guid><title>T</title>
+    <itunes:season> 2 </itunes:season><itunes:episode>abc</itunes:episode><itunes:duration>1:xx:30</itunes:duration>
+    <enclosure url="https://s.example/1.mp3" length="1" type="audio/mpeg" />
+  </item>
+</channel></rss>"""
+                    |> Result.map (.episodes >> Dict.get "s-1" >> Maybe.map (\e -> ( e.season, e.episodeNum, e.durationSeconds )))
+                    |> Expect.equal (Ok (Just ( Just 2, Nothing, Nothing )))
         , test "liveItem: live and pending decode with status, ended is dropped, live sorts first" <|
             \_ ->
                 X.run Main.feedDecoder liveXml

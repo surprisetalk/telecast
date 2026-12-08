@@ -109,17 +109,14 @@ reads), `functions/_shared/youtube.ts` (channel-URL → feed-URL resolution, sha
 
 ```elm
 type alias Library = { channels, episodes, history, settings }
-type alias Channel = { title, description, thumb, rss, updatedAt }
+type alias Channel = { title, description, thumb, rss, author, episodeCount, categories }
 type alias Episode = { id, title, thumb, src, description }
 type alias Playback = { t : Time.Posix, s : (current, duration) }
 ```
 
 ### Ports
 
-Two-way localStorage sync:
-
-- `libraryLoaded` (incoming) - receives library on load
-- `librarySaving` (outgoing) - persists library on change
+The library arrives from localStorage as the init flags. One outgoing port, `librarySaving`, persists it on change.
 
 ### Loading Pattern
 
@@ -127,7 +124,7 @@ Two-way localStorage sync:
 type Loadable a = Loadable (Maybe (Result String a))
 ```
 
-Used for channels/episodes that may be unloaded, loading, loaded, or errored.
+`Nothing` is loading, `Just (Err e)` failed, `Just (Ok a)` loaded.
 
 ## Code Style
 

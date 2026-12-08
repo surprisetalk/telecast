@@ -27,9 +27,6 @@ import Xml.Decode as X
 -- PORTS
 
 
-port libraryLoaded : (D.Value -> msg) -> Sub msg
-
-
 port librarySaving : E.Value -> Cmd msg
 
 
@@ -43,10 +40,7 @@ type alias Id =
 
 type
     Loadable a
-    -- Nothing                 -- inert
-    -- Just (Err "Loading...") -- loading
-    -- Just (Err err)          -- err
-    -- Just (Ok a)             -- a
+    -- Nothing = loading, Just (Err e) = failed, Just (Ok a) = loaded.
     = Loadable (Maybe (Result String a))
 
 
@@ -65,7 +59,7 @@ type alias Model =
     , key : Nav.Key
     , channel : Maybe ( Url, Loadable Feed )
     , search : Maybe SearchState
-    , episode : Maybe Id -- episode ID
+    , episode : Maybe Id
     , refreshing : Maybe (Set String) -- Nothing = idle, Just pending = refreshing RSS URLs
     , discoverPending : Maybe { pending : Set String, buffer : List DiscoverEpisode } -- batched discover refresh
     , feedSnapshot : Maybe (List Episode) -- snapshot of queue on My Feed entry; sticky across watched marks
@@ -112,7 +106,6 @@ type alias Channel =
     , description : String
     , thumb : Maybe Url
     , rss : Url
-    , updatedAt : String
     , author : Maybe String
     , episodeCount : Maybe Int
     , categories : Maybe (List String)
@@ -141,11 +134,7 @@ type alias Episode =
     , season : Maybe Int
     , episodeNum : Maybe Int
     , channelTitle : Maybe String
-    , channelThumb : Maybe Url
     , isShort : Bool
-    , viewCount : Maybe Int
-    , fileSizeBytes : Maybe Int
-    , isExplicit : Bool
     , live : Maybe LiveStatus
     }
 
@@ -180,10 +169,7 @@ init flags url key =
     ( m
     , Cmd.batch
         [ cmd
-        , Http.get
-            { url = "/search?q=tag:featured"
-            , expect = Http.expectJson FeaturedFetched (D.list channelDecoder)
-            }
+        , searchChannels "tag:featured" FeaturedFetched
         , Task.perform (always RefreshFeeds) (Task.succeed ())
         ]
     )
@@ -195,7 +181,7 @@ initModel flags key =
         decoded =
             flags
                 |> D.decodeValue libraryDecoder
-                |> Result.mapError (always "Could not parse library.")
+                |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
 
         cachedFeatured =
             case decoded of
@@ -231,24 +217,21 @@ initModel flags key =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Sub.batch
-        [ libraryLoaded (D.decodeValue libraryDecoder >> LibraryLoaded)
-        , Browser.Events.onKeyDown
-            (D.field "key" D.string
-                |> D.andThen
-                    (\key ->
-                        D.at [ "target", "tagName" ] D.string
-                            |> D.andThen
-                                (\tag ->
-                                    if tag == "INPUT" || tag == "TEXTAREA" then
-                                        D.fail "ignore"
+    Browser.Events.onKeyDown
+        (D.field "key" D.string
+            |> D.andThen
+                (\key ->
+                    D.at [ "target", "tagName" ] D.string
+                        |> D.andThen
+                            (\tag ->
+                                if tag == "INPUT" || tag == "TEXTAREA" then
+                                    D.fail "ignore"
 
-                                    else
-                                        D.succeed (KeyPressed key)
-                                )
-                    )
-            )
-        ]
+                                else
+                                    D.succeed (KeyPressed key)
+                            )
+                )
+        )
 
 
 
@@ -256,9 +239,8 @@ subscriptions _ =
 
 
 type Msg
-    = LibraryLoaded (Result D.Error Library)
-    | FeedFetched String (Maybe Id) (Result String Feed)
-    | ChannelsFetched (Result Http.Error (List Channel))
+    = FeedFetched String (Maybe Id) (Result String Feed)
+    | ChannelsFetched String (Result Http.Error (List Channel))
     | SearchEditing String
     | SearchDebounced String
     | SearchSubmitting
@@ -267,7 +249,7 @@ type Msg
     | ChannelUnsubscribing String
     | EpisodeQueued Episode
     | EpisodeWatched Id
-    | SearchUrlFetched String (Result String Feed)
+    | SearchUrlFetched String String (Result String Feed)
     | FeaturedFetched (Result Http.Error (List Channel))
     | DiscoverFeedFetched Url (Result String Feed)
     | MaybeRefreshDiscover Time.Posix
@@ -290,28 +272,6 @@ type Msg
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        LibraryLoaded (Ok lib) ->
-            ( { model
-                | library = Loadable (Just (Ok lib))
-                , featured =
-                    if List.isEmpty lib.featured then
-                        model.featured
-
-                    else
-                        Loadable (Just (Ok lib.featured))
-              }
-            , if model.refreshing == Nothing then
-                Task.perform (always RefreshFeeds) (Task.succeed ())
-
-              else
-                Cmd.none
-            )
-
-        LibraryLoaded (Err _) ->
-            ( { model | library = Loadable (Just (Err "Could not load library.")) }
-            , Cmd.none
-            )
-
         FeedFetched originalRss maybeEpisodeId (Ok feed) ->
             let
                 rssUrl =
@@ -351,25 +311,39 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        ChannelsFetched result ->
+        ChannelsFetched query result ->
             case model.search of
                 Just searchState ->
-                    case result of
-                        Ok channels ->
-                            let
-                                localMatches =
-                                    getLibrary model
-                                        |> Maybe.map (.channels >> Dict.values >> List.filter (\c -> String.contains (String.toLower searchState.query) (String.toLower c.title)))
-                                        |> Maybe.withDefault []
-                            in
-                            ( { model | search = Just { searchState | results = Loadable (Just (Ok (localMatches ++ channels))) } }
-                            , Cmd.none
-                            )
+                    if searchState.query /= query then
+                        ( model, Cmd.none )
 
-                        Err err ->
-                            ( { model | search = Just { searchState | results = Loadable (Just (Err (httpErrorToString err))) } }
-                            , Cmd.none
-                            )
+                    else
+                        case result of
+                            Ok channels ->
+                                let
+                                    localMatches =
+                                        isLoaded model.library
+                                            |> Maybe.map (.channels >> Dict.values >> List.filter (\c -> String.contains (String.toLower query) (String.toLower c.title)))
+                                            |> Maybe.withDefault []
+
+                                    localRss =
+                                        localMatches |> List.map (.rss >> Url.toString) |> Set.fromList
+                                in
+                                ( { model
+                                    | search =
+                                        Just
+                                            { searchState
+                                                | results =
+                                                    Loadable (Just (Ok (localMatches ++ List.filter (\c -> not (Set.member (Url.toString c.rss) localRss)) channels)))
+                                            }
+                                  }
+                                , Cmd.none
+                                )
+
+                            Err err ->
+                                ( { model | search = Just { searchState | results = Loadable (Just (Err (httpErrorToString err))) } }
+                                , Cmd.none
+                                )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -390,13 +364,17 @@ update msg model =
         SearchDebounced query ->
             case model.search of
                 Just searchState ->
-                    if searchState.query == query && String.length query >= 2 then
+                    if searchState.query /= query then
+                        ( model, Cmd.none )
+
+                    else if String.length query < 2 then
+                        -- A response for a longer query is dropped as stale, so clear its spinner.
+                        ( { model | search = Just { searchState | results = Loadable (Just (Ok [])) } }, Cmd.none )
+
+                    else
                         ( { model | search = Just { searchState | results = Loadable Nothing } }
                         , searchCmd query
                         )
-
-                    else
-                        ( model, Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -528,7 +506,7 @@ update msg model =
                 (\lib -> { lib | watched = Set.insert episodeId lib.watched })
                 model
 
-        SearchUrlFetched query result ->
+        SearchUrlFetched query normalized result ->
             case model.search of
                 Just searchState ->
                     if searchState.query == query then
@@ -537,7 +515,16 @@ update msg model =
                                 Just
                                     { searchState
                                         | results =
-                                            Loadable (Just (result |> Result.map (\feed -> [ feed.channel ])))
+                                            Loadable
+                                                (Just
+                                                    (result
+                                                        |> Result.map
+                                                            (\feed ->
+                                                                -- An RSS 2.0 <channel><link> is the website, not the feed, so the card takes the fetched URL, as FeedFetched does.
+                                                                [ (\c -> { c | rss = Url.fromString normalized |> Maybe.withDefault c.rss }) feed.channel ]
+                                                            )
+                                                    )
+                                                )
                                     }
                           }
                         , Cmd.none
@@ -601,7 +588,7 @@ update msg model =
                                     lib.discover
 
                                 else
-                                    newBuffer |> List.take 30
+                                    newBuffer
 
                             newLib =
                                 { lib | discover = newDiscover }
@@ -734,58 +721,56 @@ update msg model =
 
                         refreshDone =
                             Set.isEmpty newPending
+
+                        updatedLib =
+                            case result of
+                                Ok feed ->
+                                    let
+                                        enrichedFeedEpisodes =
+                                            Dict.map (\_ ep -> enrichEpisodeWith feed.channel ep) feed.episodes
+
+                                        existingEpisodes =
+                                            Dict.get rss lib.episodes
+                                                |> Maybe.withDefault Dict.empty
+
+                                        -- Find new episodes: in feed but not in stored episodes and not watched
+                                        newEpisodes =
+                                            enrichedFeedEpisodes
+                                                |> Dict.filter
+                                                    (\epId _ ->
+                                                        not (Dict.member epId existingEpisodes)
+                                                            && not (Set.member epId lib.watched)
+                                                    )
+                                    in
+                                    -- A late response for a channel unsubscribed mid-refresh must not bring its episodes back.
+                                    if Dict.member rss lib.channels then
+                                        { lib
+                                            | episodes = Dict.insert rss enrichedFeedEpisodes lib.episodes
+                                            , queue = Dict.union newEpisodes lib.queue
+                                        }
+
+                                    else
+                                        lib
+
+                                Err _ ->
+                                    lib
                     in
-                    case result of
-                        Ok feed ->
-                            let
-                                enrichedFeedEpisodes =
-                                    Dict.map (\_ ep -> enrichEpisodeWith feed.channel ep) feed.episodes
+                    ( { model
+                        | library = Loadable (Just (Ok updatedLib))
+                        , refreshing =
+                            if refreshDone then
+                                Nothing
 
-                                -- Get existing stored episodes for this channel
-                                existingEpisodes =
-                                    Dict.get rss lib.episodes
-                                        |> Maybe.withDefault Dict.empty
+                            else
+                                Just newPending
+                      }
+                      -- NOTE: Save once, after the last feed. Alternative: save after each feed. It serializes the whole library N times per refresh.
+                    , if refreshDone then
+                        librarySaving (libraryEncoder updatedLib)
 
-                                -- Find new episodes: in feed but not in stored episodes and not watched
-                                newEpisodes =
-                                    enrichedFeedEpisodes
-                                        |> Dict.filter
-                                            (\epId _ ->
-                                                not (Dict.member epId existingEpisodes)
-                                                    && not (Set.member epId lib.watched)
-                                            )
-
-                                -- Update library
-                                updatedLib =
-                                    { lib
-                                        | episodes = Dict.insert rss enrichedFeedEpisodes lib.episodes
-                                        , queue = Dict.union newEpisodes lib.queue
-                                    }
-                            in
-                            ( { model
-                                | library = Loadable (Just (Ok updatedLib))
-                                , refreshing =
-                                    if refreshDone then
-                                        Nothing
-
-                                    else
-                                        Just newPending
-                              }
-                            , librarySaving (libraryEncoder updatedLib)
-                            )
-
-                        Err _ ->
-                            -- On error, just remove from pending and continue
-                            ( { model
-                                | refreshing =
-                                    if refreshDone then
-                                        Nothing
-
-                                    else
-                                        Just newPending
-                              }
-                            , Cmd.none
-                            )
+                      else
+                        Cmd.none
+                    )
 
                 _ ->
                     ( model, Cmd.none )
@@ -828,19 +813,18 @@ update msg model =
 -- ROUTING
 
 
-routeQueryParser : Q.Parser { q : Maybe String, tag : Maybe String, e : Maybe String }
-routeQueryParser =
-    Q.map3 (\q tag e -> { q = q, tag = tag, e = e })
-        (Q.string "q")
-        (Q.string "tag")
-        (Q.string "e")
-
-
 route : Url -> Model -> ( Model, Cmd Msg )
 route url modelIn =
     let
         parsedQuery =
-            P.parse (P.top <?> routeQueryParser) { url | path = "/" }
+            P.parse
+                (P.top
+                    <?> Q.map3 (\q tag e -> { q = q, tag = tag, e = e })
+                            (Q.string "q")
+                            (Q.string "tag")
+                            (Q.string "e")
+                )
+                { url | path = "/" }
                 |> Maybe.withDefault { q = Nothing, tag = Nothing, e = Nothing }
 
         searchQuery =
@@ -890,7 +874,7 @@ route url modelIn =
         -- Saved channels: /?tag=saved
         ( "/", Nothing, Just "saved" ) ->
             ( { model
-                | search = Just { query = "tag:saved", results = Loadable (Just (Ok (getLibrary model |> Maybe.map (.channels >> Dict.values) |> Maybe.withDefault []))) }
+                | search = Just { query = "tag:saved", results = Loadable (Just (Ok (isLoaded model.library |> Maybe.map (.channels >> Dict.values) |> Maybe.withDefault []))) }
                 , channel = Nothing
                 , episode = episodeId
                 , feedSnapshot = Nothing
@@ -906,10 +890,7 @@ route url modelIn =
                 , episode = episodeId
                 , feedSnapshot = Nothing
               }
-            , Http.get
-                { url = "/search?q=" ++ Url.percentEncode ("tag:" ++ tag)
-                , expect = Http.expectJson ChannelsFetched (D.list channelDecoder)
-                }
+            , searchChannels ("tag:" ++ tag) (ChannelsFetched ("tag:" ++ tag))
             )
 
         -- Search mode: /?q=...
@@ -938,17 +919,14 @@ route url modelIn =
                         Cmd.none
 
                       else
-                        Http.get
-                            { url = "/search?q=" ++ Url.percentEncode query
-                            , expect = Http.expectJson ChannelsFetched (D.list channelDecoder)
-                            }
+                        searchChannels query (ChannelsFetched query)
                     )
 
         -- My Feed: /
         ( "/", Nothing, _ ) ->
             let
                 snapshot =
-                    case getLibrary model of
+                    case isLoaded model.library of
                         Just lib ->
                             lib.queue
                                 |> Dict.values
@@ -1294,9 +1272,6 @@ viewBody model =
                                     Nothing ->
                                         lib.queue |> Dict.values |> List.filter (\ep -> not (Set.member ep.id lib.watched))
 
-                            shownIds =
-                                episodesToShow |> List.map .id |> Set.fromList
-
                             subscribed =
                                 lib.channels |> Dict.keys |> Set.fromList
 
@@ -1304,8 +1279,7 @@ viewBody model =
                                 lib.discover
                                     |> List.filter
                                         (\d ->
-                                            not (Set.member d.episode.id shownIds)
-                                                && not (Set.member d.episode.id lib.watched)
+                                            not (Set.member d.episode.id lib.watched)
                                                 && not (Dict.member d.episode.id lib.queue)
                                                 && not (Set.member (Url.toString d.rss) subscribed)
                                                 && not (isLikelyShort d.episode)
@@ -1338,17 +1312,12 @@ viewBody model =
                             div [ class "autogrid" ] (queueCards ++ fillCards)
                     )
                     model.library
-                , viewDiscoverMore
+                , div [ class "discover-more" ]
+                    [ h3 [ class "category-title" ] [ text "Keep browsing" ]
+                    , div [ class "quick-tags" ]
+                        (List.map viewTagLink discoverTags)
+                    ]
                 ]
-
-
-viewDiscoverMore : Html Msg
-viewDiscoverMore =
-    div [ class "discover-more" ]
-        [ h3 [ class "category-title" ] [ text "Keep browsing" ]
-        , div [ class "quick-tags" ]
-            (List.map viewTagLink discoverTags)
-        ]
 
 
 viewHistory : Model -> Html Msg
@@ -1379,18 +1348,28 @@ findSelectedEpisode maybeEpisode maybeChannel libraryL =
                     Just ( ep, Nothing )
 
                 Nothing ->
-                    Dict.foldl
-                        (\rss eps acc ->
-                            case acc of
-                                Just _ ->
-                                    acc
+                    case
+                        Dict.foldl
+                            (\rss eps acc ->
+                                case acc of
+                                    Just _ ->
+                                        acc
 
-                                Nothing ->
-                                    Dict.get episodeId eps
-                                        |> Maybe.map (\ep -> ( ep, Dict.get rss lib.channels ))
-                        )
-                        Nothing
-                        lib.episodes
+                                    Nothing ->
+                                        Dict.get episodeId eps
+                                            |> Maybe.map (\ep -> ( ep, Dict.get rss lib.channels ))
+                            )
+                            Nothing
+                            lib.episodes
+                    of
+                        Just found ->
+                            Just found
+
+                        Nothing ->
+                            lib.watchHistory
+                                |> List.filter (\e -> e.id == episodeId)
+                                |> List.head
+                                |> Maybe.map (\ep -> ( ep, Nothing ))
 
         _ ->
             Nothing
@@ -1552,6 +1531,9 @@ viewChannelCard maybeLib channel =
 
         displayCount =
             channelEpisodeCount channel.episodeCount libEpisodes
+
+        subscribed =
+            maybeLib |> Maybe.map (.channels >> Dict.member rss) |> Maybe.withDefault False
     in
     div [ class "channel-card" ]
         [ a [ href ("/" ++ Url.percentEncode rss) ]
@@ -1560,16 +1542,11 @@ viewChannelCard maybeLib channel =
             ]
         , div [ class "channel-info" ]
             [ div [ class "channel-title-row" ]
-                [ case maybeLib of
-                    Just lib ->
-                        if Dict.member rss lib.channels then
-                            button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
+                [ if subscribed then
+                    button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
 
-                        else
-                            button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
-
-                    Nothing ->
-                        button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
+                  else
+                    button [ class "card-action", onClick (ChannelSubscribing rss channel), title "Subscribe" ] [ text "＋" ]
                 , a [ href ("/" ++ Url.percentEncode rss), class "channel-title" ] [ text channel.title ]
                 ]
             , case channel.author of
@@ -1858,27 +1835,36 @@ fetchFeed rss toMsg =
 -- HELPERS
 
 
-looksLikeUrl : String -> Bool
-looksLikeUrl s =
-    not (String.startsWith "tag:" s)
-        && not (String.contains " " s)
-        && (String.contains "://" s || String.startsWith "www." s)
-
-
 searchCmd : String -> Cmd Msg
 searchCmd query =
-    if looksLikeUrl query then
+    if
+        not (String.startsWith "tag:" query)
+            && not (String.contains " " query)
+            && (String.contains "://" query || String.startsWith "www." query)
+    then
         let
             normalized =
                 normalizeFeedUrl query
         in
-        fetchFeed normalized (SearchUrlFetched query)
+        fetchFeed normalized (SearchUrlFetched query normalized)
 
     else
-        Http.get
-            { url = "/search?q=" ++ Url.percentEncode query
-            , expect = Http.expectJson ChannelsFetched (D.list channelDecoder)
-            }
+        searchChannels query (ChannelsFetched query)
+
+
+searchChannels : String -> (Result Http.Error (List Channel) -> Msg) -> Cmd Msg
+searchChannels query toMsg =
+    Http.request
+        { method = "GET"
+        , headers = []
+        , url = "/search?q=" ++ Url.percentEncode query
+        , body = Http.emptyBody
+        , expect = Http.expectJson toMsg (D.list channelDecoder)
+
+        -- NOTE: 15 s, so a hung server or network ends the spinner with an error. Alternative: no timeout, as Http.get has. The spinner then never ends.
+        , timeout = Just 15000
+        , tracker = Nothing
+        }
 
 
 normalizeFeedUrl : String -> String
@@ -1978,22 +1964,9 @@ isLikelyShort episode =
         hasIndicator titleLower || hasIndicator descLower
 
 
-getLibrary : Model -> Maybe Library
-getLibrary model =
-    case model.library of
-        Loadable (Just (Ok lib)) ->
-            Just lib
-
-        _ ->
-            Nothing
-
-
 enrichEpisodeWith : Channel -> Episode -> Episode
 enrichEpisodeWith channel ep =
-    { ep
-        | channelTitle = Just channel.title
-        , channelThumb = channel.thumb
-    }
+    { ep | channelTitle = Just channel.title }
 
 
 episodeUrl : Maybe Url -> Id -> String
@@ -2041,8 +2014,12 @@ withLibrary : (Library -> Library) -> Model -> ( Model, Cmd Msg )
 withLibrary fn model =
     case model.library of
         Loadable (Just (Ok lib)) ->
-            ( { model | library = Loadable (Just (Ok (fn lib))) }
-            , librarySaving (libraryEncoder (fn lib))
+            let
+                newLib =
+                    fn lib
+            in
+            ( { model | library = Loadable (Just (Ok newLib)) }
+            , librarySaving (libraryEncoder newLib)
             )
 
         _ ->
@@ -2145,29 +2122,23 @@ channelDecoder =
     D.succeed Channel
         |> D.required "title" D.string
         |> D.optional "description" D.string ""
-        |> thumbWithFallbackDecoder
+        |> D.custom
+            (D.map2
+                (\thumb episodeThumb ->
+                    case thumb of
+                        Just _ ->
+                            thumb
+
+                        Nothing ->
+                            episodeThumb
+                )
+                (D.field "thumb" (D.maybe urlDecoder))
+                (D.maybe (D.field "episode_thumb" urlDecoder))
+            )
         |> D.required "rss" urlDecoder
-        |> D.required "updated_at" D.string
         |> D.optional "author" (D.maybe D.string) Nothing
         |> D.optional "episode_count" (D.maybe D.int) Nothing
         |> D.optional "categories" (D.maybe (D.list D.string)) Nothing
-
-
-thumbWithFallbackDecoder : D.Decoder (Maybe Url -> b) -> D.Decoder b
-thumbWithFallbackDecoder =
-    D.custom
-        (D.map2
-            (\thumb episodeThumb ->
-                case thumb of
-                    Just _ ->
-                        thumb
-
-                    Nothing ->
-                        episodeThumb
-            )
-            (D.field "thumb" (D.maybe urlDecoder))
-            (D.maybe (D.field "episode_thumb" urlDecoder))
-        )
 
 
 episodeDecoder : D.Decoder Episode
@@ -2185,11 +2156,7 @@ episodeDecoder =
         |> D.optional "season" (D.maybe D.int) Nothing
         |> D.optional "episodeNum" (D.maybe D.int) Nothing
         |> D.optional "channelTitle" (D.maybe D.string) Nothing
-        |> D.optional "channelThumb" (D.maybe urlDecoder) Nothing
         |> D.optional "isShort" D.bool False
-        |> D.optional "viewCount" (D.maybe D.int) Nothing
-        |> D.optional "fileSizeBytes" (D.maybe D.int) Nothing
-        |> D.optional "isExplicit" D.bool False
         |> D.optional "live" (D.maybe liveStatusDecoder) Nothing
 
 
@@ -2252,7 +2219,6 @@ channelEncoder channel =
         , ( "description", E.string channel.description )
         , ( "thumb", encodeMaybe (Url.toString >> E.string) channel.thumb )
         , ( "rss", E.string (Url.toString channel.rss) )
-        , ( "updated_at", E.string channel.updatedAt )
         , ( "author", encodeMaybe E.string channel.author )
         , ( "episode_count", encodeMaybe E.int channel.episodeCount )
         , ( "categories", encodeMaybe (E.list E.string) channel.categories )
@@ -2274,11 +2240,7 @@ episodeEncoder episode =
         , ( "season", encodeMaybe E.int episode.season )
         , ( "episodeNum", encodeMaybe E.int episode.episodeNum )
         , ( "channelTitle", encodeMaybe E.string episode.channelTitle )
-        , ( "channelThumb", encodeMaybe (Url.toString >> E.string) episode.channelThumb )
         , ( "isShort", E.bool episode.isShort )
-        , ( "viewCount", encodeMaybe E.int episode.viewCount )
-        , ( "fileSizeBytes", encodeMaybe E.int episode.fileSizeBytes )
-        , ( "isExplicit", E.bool episode.isExplicit )
         , ( "live", encodeMaybe liveStatusEncoder episode.live )
         ]
 
@@ -2312,12 +2274,12 @@ feedDecoder =
                 if List.isEmpty rootItems then
                     X.oneOf
                         [ youtubeFormatDecoder
-                        , rssDecoder "lastBuildDate" [ "channel", "item" ] podcastItemDecoder
-                        , rssDecoder "pubDate" [ "channel", "item" ] standardItemDecoder
+                        , rssDecoder [ "channel", "item" ] podcastItemDecoder
+                        , rssDecoder [ "channel", "item" ] standardItemDecoder
                         ]
 
                 else
-                    rssDecoder "dc:date" [ "item" ] standardItemDecoder
+                    rssDecoder [ "item" ] standardItemDecoder
             )
 
 
@@ -2329,7 +2291,6 @@ youtubeFormatDecoder =
             |> X.optionalPath [ "description" ] (X.single X.string) ""
             |> X.possiblePath [ "thumbnail", "url" ] (X.single (X.string |> X.andThen urlDecoder_))
             |> X.requiredPath [ "author", "uri" ] (X.single (X.string |> X.andThen urlDecoder_))
-            |> X.optionalPath [ "published" ] (X.single X.string) "1970-01-01T00:00:00Z"
         )
         (X.path [ "entry" ]
             (X.list youtubeEntryDecoder)
@@ -2340,7 +2301,7 @@ youtubeFormatDecoder =
 youtubeEntryDecoder : X.Decoder Episode
 youtubeEntryDecoder =
     X.map3
-        (\( ( id, title, thumb ), ( src, desc ) ) maybePubDate ( isShort, maybeViews ) ->
+        (\( ( id, title, thumb ), ( src, desc ) ) maybePubDate isShort ->
             { id = id
             , title = title
             , thumb = thumb
@@ -2353,11 +2314,7 @@ youtubeEntryDecoder =
             , season = Nothing
             , episodeNum = Nothing
             , channelTitle = Nothing
-            , channelThumb = Nothing
             , isShort = isShort
-            , viewCount = maybeViews
-            , fileSizeBytes = Nothing
-            , isExplicit = False
             , live = Nothing
             }
         )
@@ -2376,25 +2333,21 @@ youtubeEntryDecoder =
             |> X.optionalPath [ "media:group", "media:description" ] (X.single X.string) ""
         )
         (X.maybe (X.path [ "published" ] (X.single X.string)))
-        -- Shorts detection and view count
-        (X.succeed Tuple.pair
+        (X.succeed identity
             |> X.optionalPath [ "link" ]
                 (X.single (X.stringAttr "href" |> X.map (String.contains "/shorts/")))
                 False
-            |> X.possiblePath [ "media:group", "media:community", "media:statistics" ]
-                (X.single (X.stringAttr "views" |> X.map (String.toInt >> Maybe.withDefault 0)))
         )
 
 
-rssDecoder : String -> List String -> X.Decoder Episode -> X.Decoder Feed
-rssDecoder dateKey itemPath itemDecoder =
+rssDecoder : List String -> X.Decoder Episode -> X.Decoder Feed
+rssDecoder itemPath itemDecoder =
     X.map3 (\channel live items -> Feed channel (makeEpisodeDict (mergeLive (List.filterMap identity live) items)))
         (X.succeed mkChannel
             |> X.requiredPath [ "channel", "title" ] (X.single X.string)
             |> X.optionalPath [ "channel", "description" ] (X.single X.string) ""
             |> X.possiblePath [ "channel", "image", "url" ] (X.single (X.string |> X.andThen urlDecoder_))
             |> X.requiredPath [ "channel", "link" ] (X.single (X.string |> X.andThen urlDecoder_))
-            |> X.optionalPath [ "channel", dateKey ] (X.single X.string) ""
         )
         (X.path [ "channel", "podcast:liveItem" ] (X.list liveItemDecoder))
         (X.path itemPath (X.list itemDecoder))
@@ -2476,13 +2429,12 @@ podcastItemDecoder =
         }
 
 
-mkChannel : String -> String -> Maybe Url -> Url -> String -> Channel
-mkChannel title description thumb rss updatedAt =
+mkChannel : String -> String -> Maybe Url -> Url -> Channel
+mkChannel title description thumb rss =
     { title = title
     , description = description
     , thumb = thumb
     , rss = rss
-    , updatedAt = updatedAt
     , author = Nothing
     , episodeCount = Nothing
     , categories = Nothing
@@ -2514,10 +2466,7 @@ itemDecoderWith :
     -> X.Decoder Episode
 itemDecoderWith { thumbPath, thumbDecoder, coverArtPath, coverArtDecoder, srcPath, srcAsString, srcAsUrl } =
     let
-        parseInt s =
-            String.toInt s |> Maybe.withDefault 0
-
-        buildEpisode ( ( id, title, thumb ), ( coverArt, src, desc ) ) maybeDuration maybePubDate ( maybeSeason, maybeEpNum ) ( maybeFileSize, isExplicit ) =
+        buildEpisode ( ( id, title, thumb ), ( coverArt, src, desc ) ) maybeDuration maybePubDate ( maybeSeason, maybeEpNum ) =
             { id = id
             , title = title
             , thumb = thumb
@@ -2527,32 +2476,24 @@ itemDecoderWith { thumbPath, thumbDecoder, coverArtPath, coverArtDecoder, srcPat
             , index = 0
             , durationSeconds = maybeDuration
             , publishedAt = maybePubDate
-            , season = maybeSeason
-            , episodeNum = maybeEpNum
+            , season = Maybe.andThen identity maybeSeason
+            , episodeNum = Maybe.andThen identity maybeEpNum
             , channelTitle = Nothing
-            , channelThumb = Nothing
             , isShort = False
-            , viewCount = Nothing
-            , fileSizeBytes = maybeFileSize
-            , isExplicit = isExplicit
             , live = Nothing
             }
 
         durationDecoder =
             X.maybe (X.path [ "itunes:duration" ] (X.single (X.string |> X.map parseDuration)))
+                |> X.map (Maybe.andThen identity)
 
         pubDateDecoder =
             X.maybe (X.path [ "pubDate" ] (X.single X.string))
 
         seasonEpisodeDecoder =
             X.succeed Tuple.pair
-                |> X.possiblePath [ "itunes:season" ] (X.single (X.string |> X.map parseInt))
-                |> X.possiblePath [ "itunes:episode" ] (X.single (X.string |> X.map parseInt))
-
-        fileSizeExplicitDecoder =
-            X.succeed Tuple.pair
-                |> X.possiblePath [ "enclosure" ] (X.single (X.stringAttr "length" |> X.map parseInt))
-                |> X.optionalPath [ "itunes:explicit" ] (X.single (X.string |> X.map isExplicitValue)) False
+                |> X.possiblePath [ "itunes:season" ] (X.single (X.string |> X.map (String.trim >> String.toInt)))
+                |> X.possiblePath [ "itunes:episode" ] (X.single (X.string |> X.map (String.trim >> String.toInt)))
 
         coreFieldsWithId idPath idDecoder_ =
             X.succeed (\a b c d e f -> ( ( a, b, c ), ( d, e, f ) ))
@@ -2564,40 +2505,33 @@ itemDecoderWith { thumbPath, thumbDecoder, coverArtPath, coverArtDecoder, srcPat
                 |> X.optionalPath [ "description" ] (X.single X.string) ""
     in
     X.oneOf
-        [ X.map5 buildEpisode
+        [ X.map4 buildEpisode
             (coreFieldsWithId [ "guid" ] X.string)
             durationDecoder
             pubDateDecoder
             seasonEpisodeDecoder
-            fileSizeExplicitDecoder
-        , X.map5 buildEpisode
+        , X.map4 buildEpisode
             (coreFieldsWithId srcPath srcAsString)
             durationDecoder
             pubDateDecoder
             seasonEpisodeDecoder
-            fileSizeExplicitDecoder
         ]
 
 
-parseDuration : String -> Int
+parseDuration : String -> Maybe Int
 parseDuration str =
-    case String.split ":" str |> List.filterMap String.toInt of
-        [ h, m, s ] ->
-            h * 3600 + m * 60 + s
+    case String.split ":" (String.trim str) |> List.map String.toInt of
+        [ Just h, Just m, Just s ] ->
+            Just (h * 3600 + m * 60 + s)
 
-        [ m, s ] ->
-            m * 60 + s
+        [ Just m, Just s ] ->
+            Just (m * 60 + s)
 
-        [ s ] ->
-            s
+        [ Just s ] ->
+            Just s
 
         _ ->
-            0
-
-
-isExplicitValue : String -> Bool
-isExplicitValue str =
-    List.member (String.toLower str) [ "true", "yes", "1" ]
+            Nothing
 
 
 makeEpisodeDict : List Episode -> Dict Id Episode
@@ -2731,29 +2665,25 @@ remixOne key params =
 
 parseRemix : Url -> Result String Remix
 parseRemix url =
-    if url.path /= "/remix" then
-        Err ("Expected the path /remix, received " ++ url.path ++ ". Open a link of the form /remix?src=<episode src>&t=<start>,<end>.")
-
-    else
-        remixParams url
-            |> Result.andThen
-                (\params ->
-                    Result.map3 (\a b c -> ( a, b, c )) (remixOne "src" params) (remixOne "t" params) (remixOne "filter" params)
-                        |> Result.andThen
-                            (\( srcRaw, tRaw, filterRaw ) ->
-                                parseRemixSrc srcRaw
-                                    |> Result.andThen
-                                        (\src ->
-                                            parseRemixRange tRaw
-                                                |> Result.andThen
-                                                    (\( start, end ) ->
-                                                        Result.map2 (\filter notes -> { src = src, start = start, end = end, filter = filter, notes = notes })
-                                                            (parseRemixFilter filterRaw)
-                                                            (parseRemixNotes start end (Dict.get "note" params |> Maybe.withDefault []))
-                                                    )
-                                        )
-                            )
-                )
+    remixParams url
+        |> Result.andThen
+            (\params ->
+                Result.map3 (\a b c -> ( a, b, c )) (remixOne "src" params) (remixOne "t" params) (remixOne "filter" params)
+                    |> Result.andThen
+                        (\( srcRaw, tRaw, filterRaw ) ->
+                            parseRemixSrc srcRaw
+                                |> Result.andThen
+                                    (\src ->
+                                        parseRemixRange tRaw
+                                            |> Result.andThen
+                                                (\( start, end ) ->
+                                                    Result.map2 (\filter notes -> { src = src, start = start, end = end, filter = filter, notes = notes })
+                                                        (parseRemixFilter filterRaw)
+                                                        (parseRemixNotes start end (Dict.get "note" params |> Maybe.withDefault []))
+                                                )
+                                    )
+                        )
+            )
 
 
 youtubeHosts : List String
