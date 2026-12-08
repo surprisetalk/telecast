@@ -16,3 +16,8 @@
   - Blocked: the `taylor` role cannot read `channel`, and an agent may not touch the production database.
   1. Count the bad rows: `select count(*) from channel where rss = website and rss not like '%youtube.com/feeds/%'`.
   2. Repair them from the proxy log or from feeds that clients fetched, or delete the rows and let the next proxy fetch recreate them.
+- [ ] Production drops the unused episode index that db.sql no longer creates.
+  - Every `published_at` order also filters by `channel_id`, so `episode_channel_id_published_at_idx` serves it. The dropped index only
+    costs a write per episode insert or update. db.sql reaches production only by hand (`psql -f db.sql`), so the drop is manual.
+  - Blocked: an agent may not touch the production database.
+  1. On pc, run `psql telecast -c 'drop index concurrently if exists episode_published_at_idx;'` as a role that owns the index.

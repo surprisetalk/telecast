@@ -1,11 +1,10 @@
 import db from "postgres";
 
-type Curation = { priority: string[]; blocked: string[] };
+type Curation = { priority: string[] };
 type ChannelRow = { channel_id: string; tags: string[] | null };
 
 export function selectFeatured(c: Curation, known: Set<string>): string[] {
-  const blocked = new Set(c.blocked);
-  const featured = [...new Set(c.priority.filter((id) => !blocked.has(id)))].sort();
+  const featured = [...new Set(c.priority)].sort();
   for (const id of featured) {
     if (!known.has(id)) {
       throw new Error(
@@ -16,34 +15,33 @@ export function selectFeatured(c: Curation, known: Set<string>): string[] {
   return featured;
 }
 
-function reqStrArray(v: unknown, field: string): string[] {
-  if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) {
-    throw new Error(`curation.json: ${field} must be string[], got ${JSON.stringify(v)}`);
-  }
-  return v as string[];
-}
-
 export function parseCuration(text: string): Curation {
   const raw = JSON.parse(text);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new Error(`curation.json: expected an object {"priority": [...], "blocked": [...]}, got ${text}`);
+    throw new Error(`curation.json: expected an object {"priority": [...]}, got ${text}`);
   }
   for (const k of Object.keys(raw)) {
-    if (k !== "priority" && k !== "blocked") {
-      throw new Error(`curation.json: unknown key "${k}"; expected only "priority" and "blocked". Remove it.`);
-    }
+    if (k !== "priority") throw new Error(`curation.json: unknown key "${k}"; expected only "priority". Remove it.`);
   }
-  return {
-    priority: reqStrArray(raw.priority, "priority"),
-    blocked: reqStrArray(raw.blocked, "blocked"),
-  };
+  const p: unknown = raw.priority;
+  if (!Array.isArray(p) || p.some((x) => typeof x !== "string")) {
+    throw new Error(`curation.json: priority must be string[], got ${JSON.stringify(p)}`);
+  }
+  return { priority: p };
 }
 
 async function main() {
-  const dryRun = Deno.args.includes("--dry-run");
+  for (const a of Deno.args) {
+    if (a !== "--dry-run") {
+      throw new Error(`curate.ts: expected only --dry-run, received ${JSON.stringify(a)}. Pass --dry-run or no argument.`);
+    }
+  }
+  const dryRun = Deno.args.length > 0;
   const databaseUrl = Deno.env.get("DATABASE_URL");
   if (!databaseUrl) {
-    console.error("DATABASE_URL not set");
+    console.error(
+      "curate.ts: expected DATABASE_URL, a postgres URL such as postgres:///telecast with PGHOST, received nothing. Add it to .env and run with --env-file=.env.",
+    );
     Deno.exit(1);
   }
 
@@ -59,7 +57,7 @@ async function main() {
 
   console.log(
     `${rows.length} channels · ${current.size} featured now → ${target.size} target ` +
-      `(priority ${c.priority.length}, blocked ${c.blocked.length})`,
+      `(priority ${c.priority.length})`,
   );
   console.log(`  +${toAdd.length} to add, -${toRemove.length} to remove`);
   if (toAdd.length) console.log(`  add: ${toAdd.slice(0, 10).join(", ")}${toAdd.length > 10 ? " …" : ""}`);

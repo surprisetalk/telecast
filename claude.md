@@ -64,8 +64,8 @@ Supports RSS 2.0, Atom, RDF, and YouTube channel feeds. Feed parsing logic in `f
 ### Caches and limits
 
 `functions/_shared/cache.ts` keeps one file per key in `cache/rss` and `cache/thumb`: the name is the key's sha256, and the mtime is the
-write time. The server deletes files older than 7 days at startup and each hour. Visitors choose the URLs, so every limit is a constant in
-the handler: only http and https, 50 MB per feed, 20 MB and 25 megapixels per image.
+write time. The server deletes files older than 7 days at startup and each hour. Visitors choose the URLs, so every limit is a constant:
+only http and https, 50 MB per feed (`MAX_FEED_MB` in `rss.ts`, which refresh and seed also use), 20 MB and 25 megapixels per image.
 
 ### Production
 
@@ -87,9 +87,9 @@ Full-text search uses PostgreSQL `to_tsquery`. Special syntax: `tag:{tag_name}` 
 - **Tags** are inferred by `scripts/refresh.ts` (`KEYWORD_TAG_MAP` → coarse + fine-grained tags, language, content type, iTunes categories).
   The fine-grained tags match the `discoverTags` chips in `Main.elm`.
 - **`tag:featured`** drives the homepage bar (`Main.elm` loads `/search?q=tag:featured`). It is human-curated: `scripts/curate.ts` syncs the
-  `featured` tag to `scripts/curation.json` `priority` minus `blocked`. The pass is idempotent and self-syncing, so hand-picks must live in
-  `priority` to survive. `search.ts` also shows `tag:featured` by recent content (not gated/ordered by the broken `quality` score, unlike
-  other tag pages).
+  `featured` tag to `scripts/curation.json` `priority`. The pass is idempotent and self-syncing, so hand-picks must live in `priority` to
+  survive. `search.ts` also shows `tag:featured` by recent content (not gated/ordered by the broken `quality` score, unlike other tag
+  pages).
 - **Seeding** new channels: `scripts/seed.ts` mines YouTube channel links from Hacker News (Algolia API), samples a pinned GitHub dataset of
   channel ids, indexes three archive.org collection feeds, and reads `scripts/lectures.json` (curated lecture channels, tagged `lectures`).
   It resolves YouTube links via `functions/_shared/youtube.ts` and inserts rows; a row that exists only gains tags. `refresh.ts` then fills

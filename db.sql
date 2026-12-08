@@ -15,7 +15,7 @@ create table channel (
   latest_episode_at timestamptz,
   avg_duration_seconds integer,
   author text,
-  language text, -- TODO:: Rename to lang
+  language text, -- TODO: Rename channel.language to lang.
   explicit boolean,
   website text,
   categories text [],
@@ -65,5 +65,3 @@ create table episode (
 -- old index on channel_id alone read and sorted all of a channel's episodes, about 2 s for the 50 featured channels. Alternative:
 -- no index past the primary key, whose channel_id prefix finds the rows but still sorts them.
 create index episode_channel_id_published_at_idx on episode (channel_id, published_at desc nulls last);
-
-create index episode_published_at_idx on episode (published_at desc nulls last);

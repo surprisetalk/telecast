@@ -66,6 +66,8 @@ function extractText(raw: unknown): string {
   return text;
 }
 
+// The proxy, refresh, and seed refuse a larger feed, so one feed cannot exhaust memory.
+export const MAX_FEED_MB = 50;
 const INT32_MAX = 2 ** 31 - 1;
 // tsvector holds 1 MiB. The keywords of a channel join 20 episodes of title and description.
 const MAX_TEXT_CHARS = 10_000;
@@ -162,7 +164,7 @@ export function sanitizeText(raw: unknown): string | null {
       throw new Error(
         `Numeric entity ${m[0]} is out of range. Expected a code point up to 0x10FFFF, received ${cp}, in text starting ${
           JSON.stringify(text.slice(0, 80))
-        }. The feed is malformed: report it to the publisher or add it to blocked.`,
+        }. The feed is malformed: report it to the publisher.`,
       );
     }
   }

@@ -6,7 +6,6 @@ import { resolveYoutubeFeedUrl } from "../../_shared/youtube.ts";
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
-const MAX_MB = 50;
 // REVIEW: A failed upstream feed answers 500, not 502. Cloudflare replaces an origin's 502 or 504 with its own page, "error code: 502",
 // so the visitor and the status fence probe lose the message. Alternative: answer 502 and probe the fence through pc's unix socket.
 // It keeps the HTTP meaning, but every visitor still reads Cloudflare's page.
@@ -69,12 +68,12 @@ export async function handleRssProxy(
   }
   let bytes: Uint8Array | null;
   try {
-    bytes = await readCapped(fetchResponse, MAX_MB * 1e6);
+    bytes = await readCapped(fetchResponse, rss.MAX_FEED_MB * 1e6);
   } catch (err) {
     return networkError(err);
   }
   if (!bytes) {
-    const tooBig = `Feed at ${rssUrl} is larger than ${MAX_MB} MB. Expected a feed under ${MAX_MB} MB.`;
+    const tooBig = `Feed at ${rssUrl} is larger than ${rss.MAX_FEED_MB} MB. Expected a feed under ${rss.MAX_FEED_MB} MB.`;
     if (cachedText) return stale(tooBig);
     return new Response(tooBig, { status: 500 });
   }

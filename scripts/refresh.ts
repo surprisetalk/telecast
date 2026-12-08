@@ -1,5 +1,6 @@
 import db from "postgres";
-import { Channel, Episode, parse, parseEpisodes } from "../functions/_shared/rss.ts";
+import { readCapped } from "../functions/_shared/body.ts";
+import { Channel, Episode, MAX_FEED_MB, parse, parseEpisodes } from "../functions/_shared/rss.ts";
 import { preferUulfFeedUrl } from "../functions/_shared/youtube.ts";
 import { pool } from "./pool.ts";
 
@@ -7,52 +8,22 @@ const BATCH_SIZE = 500;
 const FETCH_TIMEOUT_MS = 15_000;
 const CONCURRENCY = 20;
 
-function maybeUpgradeToUulf(rss: string, fetcher: typeof fetch): Promise<string> {
-  const m = rss.match(/^https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[\w-]+)$/);
-  return m ? preferUulfFeedUrl(m[1]!, fetcher) : Promise.resolve(rss);
-}
-
-// Language code to tag mapping
+// The base of a language code, lowercased, to its tag. A regional code like pt-BR takes its base's tag.
 const LANGUAGE_MAP: Record<string, string> = {
   en: "english",
-  "en-us": "english",
-  "en-US": "english",
-  "en-gb": "english",
-  "en-GB": "english",
   de: "german",
-  "de-DE": "german",
-  "de-de": "german",
   fr: "french",
-  "fr-FR": "french",
-  "fr-fr": "french",
   es: "spanish",
-  "es-ES": "spanish",
-  "es-es": "spanish",
   ja: "japanese",
-  "ja-JP": "japanese",
   pt: "portuguese",
-  "pt-BR": "portuguese",
-  "pt-PT": "portuguese",
   it: "italian",
-  "it-IT": "italian",
   nl: "dutch",
-  "nl-NL": "dutch",
   ru: "russian",
-  "ru-RU": "russian",
   zh: "chinese",
-  "zh-CN": "chinese",
-  "zh-TW": "chinese",
   ko: "korean",
-  "ko-KR": "korean",
   pl: "polish",
-  "pl-PL": "polish",
   sv: "swedish",
-  "sv-SE": "swedish",
 };
-
-function slugTag(s: string): string {
-  return s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
 
 // Keyword → tags. A keyword may imply a coarse tag and one or more fine-grained
 // discover tags (see discoverTags in src/Main.elm). Keys are matched with word
@@ -258,38 +229,22 @@ function inferKeywordTags(episodes: Episode[]): string[] {
 
 function detectLanguageFromText(episodes: Episode[]): string | null {
   const text = episodes.slice(0, 20).map((e) => e.title ?? "").join(" ");
-  if (!text) return null;
   const ranges: Array<[RegExp, string]> = [
-    [/[\u3040-\u309f\u30a0-\u30ff]/, "japanese"],
-    [/[\uac00-\ud7af]/, "korean"],
-    [/[\u4e00-\u9fff]/, "chinese"],
-    [/[\u0400-\u04ff]/, "russian"],
-    [/[\u0600-\u06ff]/, "arabic"],
-    [/[\u0590-\u05ff]/, "hebrew"],
-    [/[\u0e00-\u0e7f]/, "thai"],
-    [/[\u0900-\u097f]/, "hindi"],
+    [/[\u3040-\u309f\u30a0-\u30ff]/g, "japanese"],
+    [/[\uac00-\ud7af]/g, "korean"],
+    [/[\u4e00-\u9fff]/g, "chinese"],
+    [/[\u0400-\u04ff]/g, "russian"],
+    [/[\u0600-\u06ff]/g, "arabic"],
+    [/[\u0590-\u05ff]/g, "hebrew"],
+    [/[\u0e00-\u0e7f]/g, "thai"],
+    [/[\u0900-\u097f]/g, "hindi"],
   ];
   const total = text.length;
   for (const [re, tag] of ranges) {
-    const m = text.match(new RegExp(re.source, "g"));
+    const m = text.match(re);
     if (m && m.length / total > 0.2) return tag;
   }
   return null;
-}
-
-function inferContentTags(episodes: Episode[]): string[] {
-  const hasVideo = episodes.some((e) => e.src_type?.startsWith("video/"));
-  const hasAudio = episodes.some((e) => e.src_type?.startsWith("audio/"));
-  const tags: string[] = [];
-  if (hasVideo) tags.push("video");
-  if (hasAudio && !hasVideo) tags.push("audio");
-  return tags;
-}
-
-function languageTag(lang: string | null): string | null {
-  if (!lang) return null;
-  const base = lang.split("-")[0]?.toLowerCase() ?? "";
-  return LANGUAGE_MAP[lang] || LANGUAGE_MAP[base] || null;
 }
 
 function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
@@ -297,11 +252,16 @@ function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
 
   if (channelInfo.tags) tags.push(...channelInfo.tags);
 
-  if (channelInfo.categories) tags.push(...channelInfo.categories.map(slugTag).filter(Boolean));
+  if (channelInfo.categories) {
+    const slugs = channelInfo.categories.map((s) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+    tags.push(...slugs.filter(Boolean));
+  }
 
-  tags.push(...inferContentTags(episodes));
+  if (episodes.some((e) => e.src_type?.startsWith("video/"))) tags.push("video");
+  else if (episodes.some((e) => e.src_type?.startsWith("audio/"))) tags.push("audio");
 
-  const langTag = languageTag(channelInfo.language) ?? detectLanguageFromText(episodes);
+  const lang = channelInfo.language;
+  const langTag = (lang ? LANGUAGE_MAP[lang.split("-")[0]!.toLowerCase()] : undefined) ?? detectLanguageFromText(episodes);
   if (langTag) tags.push(langTag);
 
   if (channelInfo.explicit === true) tags.push("explicit");
@@ -341,7 +301,8 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
     let channelInfo: Channel;
     let episodes: Episode[];
     try {
-      const fetchUrl = await maybeUpgradeToUulf(channel.rss, fetcher);
+      const yt = channel.rss.match(/^https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[\w-]+)$/);
+      const fetchUrl = yt ? await preferUulfFeedUrl(yt[1]!, fetcher) : channel.rss;
       const res = await fetcher(fetchUrl, {
         headers: { "User-Agent": "Telecasts/1.0" },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -353,7 +314,9 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
         console.log(`[${index}/${total}] ✗ ${shortUrl} → ${msg}`);
         return;
       }
-      const text = await res.text();
+      const bytes = await readCapped(res, MAX_FEED_MB * 1e6);
+      if (!bytes) throw new Error(`Feed is larger than ${MAX_FEED_MB} MB. Expected a feed under ${MAX_FEED_MB} MB.`);
+      const text = new TextDecoder().decode(bytes);
       channelInfo = parse(text, fetchUrl);
       // A feed may repeat a guid. One INSERT ... ON CONFLICT cannot touch a row twice, so the last item wins.
       episodes = [...new Map(parseEpisodes(text, channel.channel_id).map((e) => [e.episode_id, e])).values()];
@@ -368,7 +331,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
     const inferredTags = inferAllTags(channelInfo, episodes);
 
     // The stats below change only when the insert changes a row, so a crash between the statements would leave them stale until the
-    // feed changes again. The row lock serializes two refreshes of one channel, e.g. `--featured` beside the timer. Without it, each
+    // feed changes again. The row lock serializes two refreshes of one channel, e.g. a manual run beside the timer. Without it, each
     // counts the episodes in a snapshot that misses the other's.
     await sql.begin(async (tx) => {
       await tx`SELECT 1 FROM channel WHERE channel_id = ${channel.channel_id} FOR UPDATE`;
@@ -428,7 +391,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
             website = coalesce(${channelInfo.website}, website),
             categories = coalesce(${channelInfo.categories}, categories),
             tags = CASE
-              WHEN ${inferredTags}::text[] IS NOT NULL AND array_length(${inferredTags}::text[], 1) > 0
+              WHEN cardinality(${inferredTags}::text[]) > 0
               THEN (SELECT array_agg(DISTINCT t) FROM unnest(coalesce(tags, '{}') || ${inferredTags}::text[]) AS t)
               ELSE tags
             END,
@@ -524,30 +487,31 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
 }
 
 async function main() {
+  if (Deno.args.length) {
+    throw new Error(`refresh.ts: expected no arguments, received ${JSON.stringify(Deno.args)}. Run it with no arguments.`);
+  }
   const databaseUrl = Deno.env.get("DATABASE_URL");
   if (!databaseUrl) {
-    console.error("DATABASE_URL not set");
+    console.error(
+      "refresh.ts: expected DATABASE_URL, a postgres URL such as postgres:///telecast with PGHOST, received nothing. Add it to .env and run with --env-file=.env.",
+    );
     Deno.exit(1);
   }
 
   const sql = db(databaseUrl, { max: CONCURRENCY, idle_timeout: 20, connect_timeout: 30 });
 
-  // `--featured` refreshes the curated set so hand-picks don't wait behind the
-  // huge never-fetched backlog; default refreshes the oldest channels by batch.
-  const channels = Deno.args.includes("--featured")
-    ? await sql<Due[]>`SELECT channel_id, rss FROM channel WHERE tags @> array['featured']::text[] ORDER BY updated_at`
-    : await sql<Due[]>`
-      SELECT channel_id, rss FROM channel
-      ORDER BY
-        CASE WHEN last_success_at IS NULL AND last_error_at IS NULL THEN 0 ELSE 1 END,
-        updated_at
-          + random() * interval '1 day' * coalesce(consecutive_errors,0)
-          -- TODO: - random() * interval '1 week' * log(1+coalesce(episode_count,0))
-          -- TODO: - random() * interval '1 month' * coalesce((latest_episode_at-first_episode_at)/interval '1 year',0)
-          nulls first,
-        random()
-      LIMIT ${BATCH_SIZE}
-    `;
+  const channels = await sql<Due[]>`
+    SELECT channel_id, rss FROM channel
+    ORDER BY
+      CASE WHEN last_success_at IS NULL AND last_error_at IS NULL THEN 0 ELSE 1 END,
+      updated_at
+        + random() * interval '1 day' * coalesce(consecutive_errors,0)
+        -- TODO: Refresh channels with many episodes sooner, by up to a week times the log of episode_count.
+        -- TODO: Refresh channels with a long publishing history sooner, which needs a first_episode_at column on channel.
+        nulls first,
+      random()
+    LIMIT ${BATCH_SIZE}
+  `;
 
   console.log(`Processing ${channels.length} channels...\n`);
   await refreshChannels(sql, fetch, channels);

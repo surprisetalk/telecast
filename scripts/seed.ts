@@ -1,19 +1,18 @@
 import db from "postgres";
 import { readCapped } from "../functions/_shared/body.ts";
-import { parse } from "../functions/_shared/rss.ts";
+import { MAX_FEED_MB, parse } from "../functions/_shared/rss.ts";
 import { resolveYoutubeFeedUrl } from "../functions/_shared/youtube.ts";
 import { pool } from "./pool.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const CONCURRENCY = 10;
-const DEFAULT_LIMIT = 300;
+const LIMIT = 300;
 
 // --- Pure extraction (unit-tested) --------------------------------------------
 
 const YT_LINK_RE = /https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:channel\/UC[\w-]+|@[\w.-]+|c\/[\w%.-]+|user\/[\w-]+)/gi;
 
 export function extractYoutubeLinks(text: string): string[] {
-  if (!text) return [];
   const out = new Set<string>();
   for (const m of text.matchAll(YT_LINK_RE)) {
     const url = m[0]
@@ -34,12 +33,18 @@ export function linksFromHnHits(hits: unknown): string[] {
   return out;
 }
 
-// Lectures are a curated, trusted list — take any http(s) URL verbatim
-// (YouTube channels get UULF-resolved later; other feeds pass through).
+// Lectures are a curated, trusted list of https URLs, taken verbatim. A YouTube channel URL resolves to its feed later. db.sql accepts
+// only https feeds, so a bad entry fails the run instead of a silent drop.
 export function linksFromLectures(json: unknown): string[] {
-  return (Array.isArray(json) ? json : [])
-    .filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
-    .map((u) => u.trim());
+  if (!Array.isArray(json)) {
+    throw new Error(`lectures.json: expected an array of https URLs, received ${JSON.stringify(json)}. Make the file a JSON array.`);
+  }
+  for (const u of json) {
+    if (typeof u !== "string" || !/^https:\/\//.test(u)) {
+      throw new Error(`lectures.json: expected an array of https URLs, received the entry ${JSON.stringify(u)}. Fix or remove the entry.`);
+    }
+  }
+  return json;
 }
 
 // Dataset: github.com/chen-zhitao/Youtube-Channels-Dataset, data/channels.csv, about 16k popular channels.
@@ -48,7 +53,7 @@ export function linksFromLectures(json: unknown): string[] {
 const GITHUB_URL =
   "https://raw.githubusercontent.com/chen-zhitao/Youtube-Channels-Dataset/074958789b814f2d59612542bf3f9b75d9c811a1/data/channels.csv";
 export const GITHUB_MAX_BYTES = 120_000_000; // the file is 92 MB
-// REVIEW: Sample 100 random dataset channels per run, inside the run's DEFAULT_LIMIT of 300 links. Each link costs a resolve and a feed
+// REVIEW: Sample 100 random dataset channels per run, inside the run's LIMIT of 300 links. Each link costs a resolve and a feed
 // fetch. Alternative: take the whole dataset (16k rows) in one run. It costs 16k fetches, past the seed unit's 1 h timeout.
 export const GITHUB_PER_RUN = 100;
 
@@ -61,11 +66,11 @@ export function linksFromGithubCsv(csv: string): string[] {
 
 // Index feeds, not files: seed adds one channel per collection, and refresh reads the newest 50 items.
 // Fixed list: old-time radio, public-domain film, and Berkeley lecture webcasts.
-const ARCHIVE_COLLECTIONS = ["oldtimeradio", "prelinger", "ucberkeley-webcast"];
-
-export function archiveFeedUrls(): string[] {
-  return ARCHIVE_COLLECTIONS.map((c) => `https://archive.org/services/collection-rss.php?collection=${c}`);
-}
+const ARCHIVE_FEEDS = [
+  "https://archive.org/services/collection-rss.php?collection=oldtimeradio",
+  "https://archive.org/services/collection-rss.php?collection=prelinger",
+  "https://archive.org/services/collection-rss.php?collection=ucberkeley-webcast",
+];
 
 // --- Source adapters (network) ------------------------------------------------
 
@@ -94,12 +99,9 @@ export async function fromGithub(fetcher: typeof fetch): Promise<string[]> {
 
 // --- Seeding ------------------------------------------------------------------
 
-type Sql = ReturnType<typeof db>;
-
 export async function seedChannel(
-  sql: Sql | null,
+  sql: db.Sql | null,
   link: string,
-  dryRun: boolean,
   tags: string[],
 ): Promise<{ link: string; feed?: string; channelId?: string; status: string }> {
   let resolved: { url: string } | { error: string };
@@ -110,13 +112,15 @@ export async function seedChannel(
   }
   if ("error" in resolved) return { link, status: `resolve-error: ${resolved.error.slice(0, 80)}` };
   const feed = resolved.url;
-  if (dryRun || !sql) return { link, feed, status: "dry-run" };
+  if (!sql) return { link, feed, status: "dry-run" };
 
   let text: string;
   try {
     const res = await fetch(feed, { headers: { "user-agent": "Telecasts/1.0" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!res.ok) return { link, feed, status: `feed HTTP ${res.status}` };
-    text = await res.text();
+    const bytes = await readCapped(res, MAX_FEED_MB * 1e6);
+    if (!bytes) return { link, feed, status: `feed-too-big: over ${MAX_FEED_MB} MB` };
+    text = new TextDecoder().decode(bytes);
   } catch (e) {
     return { link, feed, status: `feed-fetch: ${(e as Error).message}` };
   }
@@ -200,17 +204,17 @@ async function main() {
       links.forEach((l) => lectures.add(l));
       return links;
     }],
-    ["archive", () => Promise.resolve(archiveFeedUrls())],
+    ["archive", () => Promise.resolve(ARCHIVE_FEEDS)],
     ["github", () => fromGithub(fetch)],
     ["hn", fromHackerNews],
   ]);
-  const unique = [...new Set(all)].slice(0, DEFAULT_LIMIT);
-  console.log(`\n${all.length} raw → ${unique.length} unique channels (limit ${DEFAULT_LIMIT})\n`);
+  const unique = [...new Set(all)].slice(0, LIMIT);
+  console.log(`\n${all.length} raw → ${unique.length} unique channels (limit ${LIMIT})\n`);
 
-  const sql = dryRun || !databaseUrl ? null : db(databaseUrl, { max: CONCURRENCY, idle_timeout: 20, connect_timeout: 30 });
+  const sql = dryRun ? null : db(databaseUrl!, { max: CONCURRENCY, idle_timeout: 20, connect_timeout: 30 });
   const tally: Record<string, number> = {};
   await pool(unique, CONCURRENCY, async (link) => {
-    const r = await seedChannel(sql, link, dryRun, lectures.has(link) ? ["lectures"] : []);
+    const r = await seedChannel(sql, link, lectures.has(link) ? ["lectures"] : []);
     tally[r.status.split(":")[0]!] = (tally[r.status.split(":")[0]!] ?? 0) + 1;
     console.log(`  [${r.status}] ${r.link}${r.feed && r.feed !== r.link ? ` → ${r.feed}` : ""}`);
   });

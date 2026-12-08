@@ -59,16 +59,15 @@ deno run --env-file=.env --allow-net --allow-env --allow-read --allow-sys script
 # seed new channels from HN, GitHub, archive.org, and scripts/lectures.json (Mondays 09:30 UTC on pc, after YouTube's nightly block: telecast-seed.timer)
 deno run --env-file=.env --allow-net --allow-env --allow-read scripts/seed.ts --dry-run
 
-# curate: sync tag:featured to scripts/curation.json priority minus blocked (06:30 UTC on pc: telecast-curate.timer)
+# curate: sync tag:featured to scripts/curation.json priority (06:30 UTC on pc: telecast-curate.timer)
 deno run --env-file=.env --allow-net --allow-env --allow-read scripts/curate.ts --dry-run
 
 # production status in under 1 s: site, feed freshness, refresh/curate runs, fence, deploy match, Busy answers, backup, DB size; exits 1 when any score is below 1.0
 deno task status
 ```
 
-Drop `--dry-run` to write. `scripts/curation.json` is the hand-editable curation surface: `priority` (always-featured human picks),
-`blocked` (never featured). Featured = `priority` minus `blocked`. `scripts/lectures.json` holds curated MOOC/lecture channel URLs for the
-seeder.
+Drop `--dry-run` to write. `scripts/curation.json` is the hand-editable curation surface: `priority` lists the featured human picks. To unfeature a
+channel, remove it from `priority`. `scripts/lectures.json` holds curated MOOC/lecture channel https URLs for the seeder.
 
 ## tui
 

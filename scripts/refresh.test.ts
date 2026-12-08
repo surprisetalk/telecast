@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { pgtemp } from "@surprisetalk/pgtemp";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { MAX_FEED_MB } from "../functions/_shared/rss.ts";
 import { type Due, refreshChannels } from "./refresh.ts";
 import { pool } from "./pool.ts";
 
@@ -66,7 +67,7 @@ Deno.test("refreshChannels", async (t) => {
     assertEquals(failed.map((r) => r.channel_id), ["yt0", "yt1", "yt2", "yt3", "yt4"]);
   });
 
-  await t.step("a blocked host still marks timeouts and parse errors", async () => {
+  await t.step("a blocked host still marks parse errors", async () => {
     const yt = ytRows(20);
     const rows = await seedRows(yt);
     await refreshChannels(
@@ -93,6 +94,17 @@ Deno.test("refreshChannels", async (t) => {
     })()));
     await refreshChannels(pg.sql, strict, rows);
     assertEquals((await state("bad")).last_error_at !== null, true);
+    assertEquals((await state("good")).last_success_at !== null, true);
+  });
+
+  await t.step("a feed over the cap marks its channel and spares the rest", async () => {
+    const rows = await seedRows([{ id: "huge", rss: "https://huge.example.org/feed" }, {
+      id: "good",
+      rss: "https://good.example.org/feed",
+    }]);
+    const huge = { headers: { "content-length": String(MAX_FEED_MB * 1e6 + 1) } };
+    await refreshChannels(pg.sql, fakeFetch((url) => new Response(RSS, url.includes("huge.") ? huge : {})), rows);
+    assertEquals((await state("huge")).last_error, `Feed is larger than ${MAX_FEED_MB} MB. Expected a feed under ${MAX_FEED_MB} MB.`);
     assertEquals((await state("good")).last_success_at !== null, true);
   });
 

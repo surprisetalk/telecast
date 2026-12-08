@@ -1,10 +1,9 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { pgtemp } from "@surprisetalk/pgtemp";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import db from "postgres";
-import { parse, parseEpisodes } from "../functions/_shared/rss.ts";
+import { MAX_FEED_MB, parse, parseEpisodes } from "../functions/_shared/rss.ts";
 import {
-  archiveFeedUrls,
   extractYoutubeLinks,
   fromGithub,
   gather,
@@ -57,19 +56,13 @@ Deno.test("linksFromHnHits: reads url/title/story_text/comment_text, tolerates n
   assertEquals(linksFromHnHits(null), []);
 });
 
-Deno.test("linksFromLectures: keeps http(s) urls verbatim, drops junk", () => {
-  const json = [
-    "https://www.youtube.com/@mitocw",
-    "  https://example.edu/lectures/feed.xml  ",
-    "not-a-url",
-    42,
-    "ftp://old/feed",
-  ];
-  assertEquals(linksFromLectures(json), [
-    "https://www.youtube.com/@mitocw",
-    "https://example.edu/lectures/feed.xml",
-  ]);
-  assertEquals(linksFromLectures("nope"), []);
+Deno.test("linksFromLectures: keeps https urls verbatim, throws on anything else", () => {
+  const good = ["https://www.youtube.com/@mitocw", "https://example.edu/lectures/feed.xml"];
+  assertEquals(linksFromLectures(good), good);
+  assertThrows(() => linksFromLectures("nope"), Error, `lectures.json: expected an array of https URLs, received "nope"`);
+  for (const bad of ["http://example.edu/feed", " https://example.edu/feed", 42]) {
+    assertThrows(() => linksFromLectures([...good, bad]), Error, `received the entry ${JSON.stringify(bad)}`);
+  }
 });
 
 Deno.test("gather: a source that throws fails the run, naming each; 0 links only warns", async () => {
@@ -109,7 +102,6 @@ Deno.test("fromGithub: samples at most GITHUB_PER_RUN channels, and refuses a bo
 });
 
 Deno.test("archive feeds: recorded collection RSS parses to episodes with playable https enclosures", async () => {
-  assertEquals(archiveFeedUrls().every((u) => /^https:\/\/archive\.org\/services\/collection-rss\.php\?collection=[\w-]+$/.test(u)), true);
   for (const name of ["archive-oldtimeradio.xml", "archive-prelinger.xml"]) {
     const xml = await fixture(name);
     const channel = parse(xml, "https://archive.org/services/collection-rss.php?collection=x");
@@ -131,13 +123,13 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
   const sql = db(pg.url, { prepare: false, onnotice: () => {} });
   try {
     const row = () => sql`select rss, tags from channel`;
-    assertEquals((await seedChannel(sql, feed, false, [])).status, "inserted");
+    assertEquals((await seedChannel(sql, feed, [])).status, "inserted");
     assertEquals((await row())[0]!.tags, null);
     assertEquals((await row())[0]!.rss, feed);
     // Same channel again with a tag: the old row gains it.
-    assertEquals((await seedChannel(sql, feed, false, ["lectures"])).status, "exists");
+    assertEquals((await seedChannel(sql, feed, ["lectures"])).status, "exists");
     assertEquals((await row())[0]!.tags, ["lectures"]);
-    assertEquals((await seedChannel(sql, feed, false, ["lectures"])).status, "exists");
+    assertEquals((await seedChannel(sql, feed, ["lectures"])).status, "exists");
     assertEquals((await row())[0]!.tags, ["lectures"]);
   } finally {
     globalThis.fetch = realFetch;
@@ -145,8 +137,15 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
   }
 });
 
-Deno.test("seedChannel: a feed HTTP error is a status, not a rejection", async () => {
+Deno.test("seedChannel: a feed HTTP error or a feed over the cap is a status, not a rejection", async () => {
   await using server = Deno.serve({ port: 0, onListen: () => {} }, () => new Response("no", { status: 404 }));
   const link = `http://127.0.0.1:${server.addr.port}/feed`;
-  assertEquals(await seedChannel({} as never, link, false, []), { link, feed: link, status: "feed HTTP 404" });
+  assertEquals(await seedChannel({} as never, link, []), { link, feed: link, status: "feed HTTP 404" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response("x", { headers: { "content-length": String(MAX_FEED_MB * 1e6 + 1) } }));
+  try {
+    assertEquals((await seedChannel({} as never, link, [])).status, `feed-too-big: over ${MAX_FEED_MB} MB`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
