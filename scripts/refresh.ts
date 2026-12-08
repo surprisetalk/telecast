@@ -323,9 +323,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
       episodes = [...new Map(parseEpisodes(text, channel.channel_id).map((e) => [e.episode_id, e])).values()];
     } catch (e) {
       const name = (e as Error).name;
-      const msg = name === "AbortError" || name === "TimeoutError"
-        ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}`
-        : (e as Error).message;
+      const msg = name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}` : (e as Error).message;
       failures.push({ channel, msg, http: false });
       console.log(`[${index}/${total}] ✗ ${shortUrl} → ${msg}`);
       return;

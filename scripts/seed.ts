@@ -51,7 +51,7 @@ export function linksFromLectures(json: unknown): string[] {
 const GITHUB_URL =
   "https://raw.githubusercontent.com/chen-zhitao/Youtube-Channels-Dataset/074958789b814f2d59612542bf3f9b75d9c811a1/data/channels.csv";
 export const GITHUB_MAX_BYTES = 120_000_000; // the file is 92 MB
-// REVIEW: Sample 100 random dataset channels per run, inside the run's LIMIT of 300 links. Each link costs a resolve and a feed
+// REVIEW: Sample GITHUB_PER_RUN random dataset channels per run, inside the run's LIMIT. Each link costs a resolve and a feed
 // fetch. Alternative: take the whole dataset (16k rows) in one run. It costs 16k fetches, past the seed unit's 1 h timeout.
 export const GITHUB_PER_RUN = 100;
 
@@ -97,14 +97,14 @@ export async function seedChannel(
   sql: db.Sql | null,
   link: string,
   tags: string[],
-): Promise<{ link: string; feed?: string; channelId?: string; status: string }> {
+): Promise<{ link: string; feed?: string; status: string }> {
   let resolved: { url: string } | { error: string };
   try {
     resolved = await resolveYoutubeFeedUrl(link, fetch);
   } catch (e) {
     return { link, status: `resolve-threw: ${(e as Error).message}` };
   }
-  if ("error" in resolved) return { link, status: `resolve-error: ${resolved.error.slice(0, 80)}` };
+  if ("error" in resolved) return { link, status: `resolve-error: ${resolved.error}` };
   const feed = resolved.url;
   if (!sql) return { link, feed, status: "dry-run" };
 
@@ -117,9 +117,7 @@ export async function seedChannel(
     text = new TextDecoder().decode(bytes);
   } catch (e) {
     const name = (e as Error).name;
-    const msg = name === "AbortError" || name === "TimeoutError"
-      ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${feed}`
-      : (e as Error).message;
+    const msg = name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${feed}` : (e as Error).message;
     return { link, feed, status: `feed-fetch: ${msg}` };
   }
 
@@ -129,9 +127,9 @@ export async function seedChannel(
   } catch (e) {
     return { link, feed, status: `parse: ${(e as Error).message}` };
   }
-  if (!channel.title) return { link, feed, channelId: channel.channel_id, status: "no-title-skip" };
+  if (!channel.title) return { link, feed, status: "no-title-skip" };
   if (!channel.website) {
-    return { link, feed, channelId: channel.channel_id, status: "no-link-skip" };
+    return { link, feed, status: "no-link-skip" };
   }
 
   const merged = [...new Set([...(channel.tags ?? []), ...tags])];
@@ -146,9 +144,9 @@ export async function seedChannel(
         where not coalesce(channel.tags, '{}') @> excluded.tags
       returning xmax = 0 as inserted
     `;
-    return { link, feed, channelId: channel.channel_id, status: rows[0]?.inserted ? "inserted" : "exists" };
+    return { link, feed, status: rows[0]?.inserted ? "inserted" : "exists" };
   } catch (e) {
-    return { link, feed, channelId: channel.channel_id, status: `insert-error: ${(e as Error).message}` };
+    return { link, feed, status: `insert-error: ${(e as Error).message}` };
   }
 }
 

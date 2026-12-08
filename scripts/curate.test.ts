@@ -6,6 +6,11 @@ Deno.test("selectFeatured: priority is featured, deduped and sorted", () => {
   assertEquals(selectFeatured({ priority: ["f", "e", "f"] }, new Set(["e", "f"])), ["e", "f"]);
 });
 
+Deno.test("parseCuration: the committed curation.json parses", async () => {
+  const c = parseCuration(await Deno.readTextFile(new URL("./curation.json", import.meta.url)));
+  assertEquals(c.priority.length > 0, true);
+});
+
 Deno.test("parseCuration: non-object JSON names the file, expected shape, and received value", () => {
   for (const text of ["null", "[]", "3"]) {
     assertThrows(() => parseCuration(text), Error, `curation.json: expected an object {"priority": [...]}, got ${text}`);
