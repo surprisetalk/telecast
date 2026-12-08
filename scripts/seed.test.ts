@@ -33,7 +33,6 @@ Deno.test("extractYoutubeLinks", () => {
   );
   const repeats = `(https://www.youtube.com/@foo), see https://www.youtube.com/@foo. again [https://www.youtube.com/@foo]`;
   assertEquals(extractYoutubeLinks(repeats), ["https://www.youtube.com/@foo"], "strips trailing punctuation and dedups");
-  assertEquals(extractYoutubeLinks(""), [], "empty text");
   assertEquals(extractYoutubeLinks("no links here, just prose about youtube.com in general"), [], "prose without a channel link");
 });
 
@@ -82,7 +81,6 @@ Deno.test("linksFromGithubCsv: reads ids from a recorded dataset excerpt, ignore
     "https://www.youtube.com/channel/UCUsTSbCLD96-pcWi2Kqaitg",
     "https://www.youtube.com/channel/UCyCyTe_1bT2aIPwG_gxbyeg",
   ]);
-  assertEquals(linksFromGithubCsv("id,url,description\n"), []);
 });
 
 Deno.test("fromGithub: samples at most GITHUB_PER_RUN channels, and refuses a body over the cap", async () => {

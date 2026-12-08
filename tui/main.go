@@ -100,7 +100,7 @@ func get(u string) ([]byte, error) {
 		return nil, fmt.Errorf("expected status 200 from %s, received %d: %.200s. Check the server log for this URL.", u, res.StatusCode, body)
 	}
 	if len(body) > maxBody {
-		return nil, fmt.Errorf("expected a body of at most 50 MiB from %s, received more. The server answer is too large: check what the server returns for this URL.", u)
+		return nil, fmt.Errorf("expected a body of at most %d MiB from %s, received more. The server answer is too large: check what the server returns for this URL.", maxBody>>20, u)
 	}
 	return body, nil
 }
