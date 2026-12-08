@@ -216,6 +216,14 @@ func TestPlayErrorHasContext(t *testing.T) {
 	if got := tm.(model).err; got == nil || !strings.Contains(got.Error(), "https://x.test/a.mp3") {
 		t.Fatalf("expected an error naming the src, received %v", got)
 	}
+	mm := tm.(model)
+	mm.exec = func(c *exec.Cmd, cb tea.ExecCallback) tea.Cmd {
+		return func() tea.Msg { return cb(nil) }
+	}
+	tm = run(mm, key("enter"))
+	if got := tm.(model).err; got != nil {
+		t.Fatalf("expected a good play to clear the old mpv error, received %v", got)
+	}
 }
 
 func TestViewEmptyListSmallTerminal(t *testing.T) {

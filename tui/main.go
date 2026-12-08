@@ -17,7 +17,7 @@ import (
 
 const baseURL = "https://telecast.company"
 
-// channel and episode are checked records. Only decodeChannel and decodeEpisode build them.
+// channel and episode are checked records. Only the fetch loops build them, after cleanTitle and isHTTP pass.
 type channel struct{ Title, RSS string }
 
 type episode struct{ Title, Src string }
@@ -47,24 +47,6 @@ func isHTTP(s string) bool {
 func cleanTitle(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	return s, s != "" && strings.IndexFunc(s, unicode.IsControl) < 0
-}
-
-// REVIEW: An item that fails is dropped and counted under the list. Alternative: show it with the bad characters replaced. It hides which feeds are broken.
-func decodeEpisode(r rawEpisode) (episode, bool) {
-	t, ok := cleanTitle(r.Title)
-	// REVIEW: Play the enclosure URL, else the page link (mpv hands YouTube links to yt-dlp). Alternative: skip episodes without an enclosure. It hides every YouTube channel.
-	src := ""
-	if r.Src != nil {
-		src = *r.Src
-	} else if r.Link != nil {
-		src = *r.Link
-	}
-	return episode{t, src}, ok && isHTTP(src)
-}
-
-func decodeChannel(r rawChannel) (channel, bool) {
-	t, ok := cleanTitle(r.Title)
-	return channel{t, r.RSS}, ok && isHTTP(r.RSS)
 }
 
 type model struct {
@@ -118,24 +100,26 @@ func get(u string) ([]byte, error) {
 	return body, nil
 }
 
-func (m model) fetchChannels() tea.Msg {
-	body, err := get(m.base + "/search?q=" + url.QueryEscape("tag:featured"))
-	if err != nil {
-		return channelsMsg{err: err}
-	}
-	var raw []rawChannel
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return channelsMsg{err: fmt.Errorf("expected a JSON array of channels from /search, received %w", err)}
-	}
-	var msg channelsMsg
-	for _, r := range raw {
-		if c, ok := decodeChannel(r); ok {
-			msg.channels = append(msg.channels, c)
-		} else {
-			msg.bad++
+func (m model) Init() tea.Cmd {
+	return func() tea.Msg {
+		body, err := get(m.base + "/search?q=" + url.QueryEscape("tag:featured"))
+		if err != nil {
+			return channelsMsg{err: err}
 		}
+		var raw []rawChannel
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return channelsMsg{err: fmt.Errorf("expected a JSON array of channels from /search, received %w", err)}
+		}
+		var msg channelsMsg
+		for _, r := range raw {
+			if t, ok := cleanTitle(r.Title); ok && isHTTP(r.RSS) {
+				msg.channels = append(msg.channels, channel{t, r.RSS})
+			} else {
+				msg.bad++
+			}
+		}
+		return msg
 	}
-	return msg
 }
 
 func (m model) fetchEpisodes(c channel) tea.Cmd {
@@ -150,9 +134,17 @@ func (m model) fetchEpisodes(c channel) tea.Cmd {
 			return episodesMsg{rss: c.RSS, err: fmt.Errorf("expected a JSON array of episodes from /episodes/ for %s, received %w", c.RSS, err)}
 		}
 		msg := episodesMsg{rss: c.RSS}
+		// REVIEW: An item that fails is dropped and counted under the list. Alternative: show it with the bad characters replaced. It hides which feeds are broken.
 		for _, r := range raw {
-			if e, ok := decodeEpisode(r); ok {
-				msg.eps = append(msg.eps, e)
+			// REVIEW: Play the enclosure URL, else the page link (mpv hands YouTube links to yt-dlp). Alternative: skip episodes without an enclosure. It hides every YouTube channel.
+			src := ""
+			if r.Src != nil {
+				src = *r.Src
+			} else if r.Link != nil {
+				src = *r.Link
+			}
+			if t, ok := cleanTitle(r.Title); ok && isHTTP(src) {
+				msg.eps = append(msg.eps, episode{t, src})
 			} else {
 				msg.bad++
 			}
@@ -160,8 +152,6 @@ func (m model) fetchEpisodes(c channel) tea.Cmd {
 		return msg
 	}
 }
-
-func (m model) Init() tea.Cmd { return m.fetchChannels }
 
 func (m model) rows() int {
 	if m.picked == nil {
@@ -181,9 +171,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.episodes, m.badEps, m.err = msg.eps, msg.bad, msg.err
 		}
 	case playedMsg:
-		if msg.err != nil {
-			m.err = fmt.Errorf("expected mpv to play the episode, received %w. Check that mpv is installed and the URL works", msg.err)
-		}
+		m.err = msg.err
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
@@ -213,7 +201,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			src := m.episodes[m.cursor].Src
 			return m, m.exec(exec.Command("mpv", "--", src), func(err error) tea.Msg {
 				if err != nil {
-					err = fmt.Errorf("%s: %w", src, err)
+					err = fmt.Errorf("expected mpv to play %s, received %w. Check that mpv is installed and the URL works", src, err)
 				}
 				return playedMsg{err}
 			})
