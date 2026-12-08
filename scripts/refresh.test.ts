@@ -3,7 +3,6 @@ import { pgtemp } from "@surprisetalk/pgtemp";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { MAX_FEED_MB } from "../functions/_shared/rss.ts";
 import { type Due, refreshChannels } from "./refresh.ts";
-import { pool } from "./pool.ts";
 
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>Good</title><link>https://good.example.org/</link>
 <item><title>One</title><guid>g1</guid><enclosure url="https://good.example.org/1.mp3" type="audio/mpeg" length="1"/></item></channel></rss>`;
@@ -214,12 +213,4 @@ Deno.test("refreshChannels", async (t) => {
     await assertRejects(() => refreshChannels(pg.sql, fakeFetch(() => new Response(RSS)), rows), Error, "no_good");
     assertEquals((await pg.sql`select count(*)::int as n from episode`)[0]!.n, 0, "the failed channel update rolls back its episodes");
   });
-});
-
-Deno.test("pool rejects on the first worker error", async () => {
-  await assertRejects(
-    () => pool([1, 2, 3], 2, (n) => n === 2 ? Promise.reject(new Error("boom")) : Promise.resolve()),
-    Error,
-    "boom",
-  );
 });

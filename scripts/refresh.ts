@@ -505,10 +505,9 @@ async function main() {
     ORDER BY
       CASE WHEN last_success_at IS NULL AND last_error_at IS NULL THEN 0 ELSE 1 END,
       updated_at
-        + random() * interval '1 day' * coalesce(consecutive_errors,0)
+        + random() * interval '1 day' * consecutive_errors,
         -- TODO: Refresh channels with many episodes sooner, by up to a week times the log of episode_count.
         -- TODO: Refresh channels with a long publishing history sooner, which needs a first_episode_at column on channel.
-        nulls first,
       random()
     LIMIT ${BATCH_SIZE}
   `;

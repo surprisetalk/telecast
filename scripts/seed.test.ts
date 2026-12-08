@@ -15,29 +15,27 @@ import {
   seedChannel,
 } from "./seed.ts";
 
-Deno.test("extractYoutubeLinks: pulls channel/handle/c/user forms, ignores videos", () => {
-  const text = `
+Deno.test("extractYoutubeLinks", () => {
+  const forms = `
     check out https://www.youtube.com/channel/UCdBXOyqr8cDshsp7kcKDAkg and
     https://youtube.com/@SomeHandle_1 plus http://m.youtube.com/c/LegacyCustom
     and https://www.youtube.com/user/OldSchool — but NOT
     https://www.youtube.com/watch?v=dQw4w9WgXcQ nor https://youtu.be/abc123
   `;
-  assertEquals(extractYoutubeLinks(text), [
-    "https://www.youtube.com/channel/UCdBXOyqr8cDshsp7kcKDAkg",
-    "https://www.youtube.com/@SomeHandle_1",
-    "https://www.youtube.com/c/LegacyCustom",
-    "https://www.youtube.com/user/OldSchool",
-  ]);
-});
-
-Deno.test("extractYoutubeLinks: strips trailing punctuation and dedups", () => {
-  const text = `(https://www.youtube.com/@foo), see https://www.youtube.com/@foo. again [https://www.youtube.com/@foo]`;
-  assertEquals(extractYoutubeLinks(text), ["https://www.youtube.com/@foo"]);
-});
-
-Deno.test("extractYoutubeLinks: garbage in → empty out", () => {
-  assertEquals(extractYoutubeLinks(""), []);
-  assertEquals(extractYoutubeLinks("no links here, just prose about youtube.com in general"), []);
+  assertEquals(
+    extractYoutubeLinks(forms),
+    [
+      "https://www.youtube.com/channel/UCdBXOyqr8cDshsp7kcKDAkg",
+      "https://www.youtube.com/@SomeHandle_1",
+      "https://www.youtube.com/c/LegacyCustom",
+      "https://www.youtube.com/user/OldSchool",
+    ],
+    "pulls channel/handle/c/user forms, ignores videos",
+  );
+  const repeats = `(https://www.youtube.com/@foo), see https://www.youtube.com/@foo. again [https://www.youtube.com/@foo]`;
+  assertEquals(extractYoutubeLinks(repeats), ["https://www.youtube.com/@foo"], "strips trailing punctuation and dedups");
+  assertEquals(extractYoutubeLinks(""), [], "empty text");
+  assertEquals(extractYoutubeLinks("no links here, just prose about youtube.com in general"), [], "prose without a channel link");
 });
 
 Deno.test("linksFromHnHits: reads url/title/story_text/comment_text, tolerates nulls", () => {

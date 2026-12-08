@@ -156,15 +156,6 @@ export async function seedChannel(
 
 // --- CLI ----------------------------------------------------------------------
 
-function parseArgs(args: string[]): { dryRun: boolean } {
-  let dryRun = false;
-  for (const a of args) {
-    if (a === "--dry-run") dryRun = true;
-    else throw new Error(`Unknown argument: ${a}. The only accepted flag is --dry-run`);
-  }
-  return { dryRun };
-}
-
 export async function gather(sources: [string, () => Promise<string[]>][]): Promise<string[]> {
   const links: string[] = [];
   const dead: string[] = [];
@@ -188,10 +179,17 @@ export async function gather(sources: [string, () => Promise<string[]>][]): Prom
 }
 
 async function main() {
-  const { dryRun } = parseArgs(Deno.args);
+  for (const a of Deno.args) {
+    if (a !== "--dry-run") {
+      throw new Error(`seed.ts: expected only --dry-run, received ${JSON.stringify(a)}. Pass --dry-run or no argument.`);
+    }
+  }
+  const dryRun = Deno.args.length > 0;
   const databaseUrl = Deno.env.get("DATABASE_URL");
   if (!databaseUrl && !dryRun) {
-    console.error("DATABASE_URL not set (use --dry-run to preview without a DB)");
+    console.error(
+      "seed.ts: expected DATABASE_URL, a postgres URL such as postgres:///telecast with PGHOST, received nothing. Add it to .env and run with --env-file=.env, or pass --dry-run.",
+    );
     Deno.exit(1);
   }
 
@@ -222,10 +220,6 @@ async function main() {
   console.log(`\nDone: ${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(", ")}`);
   if (sql) await sql.end();
 
-  if (unique.length === 0) {
-    console.error("No channels discovered from any source (adapters all empty — schema drift, rate-limit, or network block?).");
-    Deno.exit(1);
-  }
   if (!dryRun && (tally["inserted"] ?? 0) + (tally["exists"] ?? 0) === 0) {
     console.error("Processed channels but none reached the DB (every insert failed — check DATABASE_URL / connectivity).");
     Deno.exit(1);
