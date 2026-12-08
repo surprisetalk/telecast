@@ -366,6 +366,13 @@ Deno.test("findEpisodeThumbnail", () => {
       input: { enclosure: { "@_type": "image/jpeg", "@_url": "https://x/4.jpg" } },
       expected: "https://x/4.jpg",
     },
+    {
+      name: "image enclosure, then an audio enclosure",
+      input: {
+        enclosure: [{ "@_type": "image/jpeg", "@_url": "https://x/5.jpg" }, { "@_type": "audio/mpeg", "@_url": "https://x/5.mp3" }],
+      },
+      expected: "https://x/5.jpg",
+    },
     { name: "none", input: { title: "no image" }, expected: null },
   ];
   for (const { name, input, expected } of rows) assertEquals(findEpisodeThumbnail(input), expected, name);
@@ -831,17 +838,23 @@ dbTest("handleRssProxy: expired cache triggers refetch", async () => {
   assertEquals(await res.text(), newXml);
 });
 
-dbTest("handleRssProxy: expired cache + origin failure serves stale", async () => {
+dbTest("handleRssProxy: expired cache + origin failure or body timeout serves stale", async () => {
   const url = "https://example.com/feed.xml";
   const oldXml = `<?xml version="1.0"?><rss><channel><title>old</title></channel></rss>`;
-  const cache = await tempCache();
-  await cache.put(url, oldXml);
-  await age(cache.dir, TWO_HOURS_MS);
-  const fetcher = mockFetch({ [url]: new Response("nope", { status: 500 }) });
-  const { result: res, logs } = await captureConsoleError(() => handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url }));
-  assertEquals(logs, [`rss proxy: serving stale ${JSON.stringify(url)}: "HTTP 500"`]);
-  assertEquals(res.status, 200);
-  assertEquals(await res.text(), oldXml);
+  const rows: [MockFetchRoute, string][] = [
+    [new Response("nope", { status: 500 }), "HTTP 500"],
+    [() => stalledBody(), `Timed out after 15000 ms fetching ${url}`],
+  ];
+  for (const [route, cause] of rows) {
+    const cache = await tempCache();
+    await cache.put(url, oldXml);
+    await age(cache.dir, TWO_HOURS_MS);
+    const fetcher = mockFetch({ [url]: route });
+    const { result: res, logs } = await captureConsoleError(() => handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url }));
+    assertEquals(logs, [`rss proxy: serving stale ${JSON.stringify(url)}: ${JSON.stringify(cause)}`]);
+    assertEquals(res.status, 200);
+    assertEquals(await res.text(), oldXml);
+  }
 });
 
 const stalledBody = (headers: HeadersInit = {}) =>
@@ -853,17 +866,6 @@ const stalledBody = (headers: HeadersInit = {}) =>
     }),
     { headers },
   );
-
-dbTest("handleRssProxy: body timeout after headers serves stale", async () => {
-  const url = "https://example.com/feed.xml";
-  const oldXml = `<?xml version="1.0"?><rss><channel><title>old</title></channel></rss>`;
-  const cache = await tempCache();
-  await cache.put(url, oldXml);
-  await age(cache.dir, TWO_HOURS_MS);
-  const fetcher = mockFetch({ [url]: () => stalledBody() });
-  const stale = await handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url });
-  assertEquals(await stale.text(), oldXml);
-});
 
 dbTest("handleRssProxy: error body shows both raw and resolved URL on non-feed response", async () => {
   const fetcher = resolveFetch(() => new Response("<html>youtube is down</html>"));

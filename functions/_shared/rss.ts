@@ -240,7 +240,7 @@ export function generateEpisodeId(item: unknown): string {
 
 export function findEpisodeThumbnail(item: unknown): string | null {
   const image = list(get(item, "media:content")).find((c) => get(c, "@_medium") === "image" || str(get(c, "@_type"))?.startsWith("image/"));
-  const enclosure = get(item, "enclosure");
+  const enclosure = list(get(item, "enclosure"))[0];
   const enclosureImage = str(get(enclosure, "@_type"))?.startsWith("image/") ? str(get(enclosure, "@_url")) : undefined;
   return str(get(list(get(item, "itunes:image"))[0], "@_href")) || str(get(list(get(item, "media:thumbnail"))[0], "@_url")) ||
     str(get(image, "@_url")) || enclosureImage || null;
@@ -398,10 +398,13 @@ function channel(xmlText: string, sourceUrl: string): Channel {
     };
   }
 
-  if (get(xml, "rss")) {
-    const channel = channelOf(xml, "rss");
+  const root = get(xml, "rss") ? "rss" : get(xml, "RDF") ? "RDF" : undefined;
+  if (root) {
+    const channel = channelOf(xml, root);
     const rawLink = pageLink(channel);
+    // httpsUrl runs before generateChannelId, because it throws for a link that is not text.
     const link = httpsUrl(rawLink);
+    const rdf = root === "RDF";
     return {
       channel_id: generateChannelId(rawLink),
       rss,
@@ -409,31 +412,11 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       description: sanitizeText(get(channel, "description")),
       thumb: httpsUrl(findThumbnail(channel)),
       updated_at: new Date(),
-      author: sanitizeText(get(channel, "itunes:author")),
-      language: sanitizeText(get(channel, "language")),
-      explicit: parseExplicit(get(channel, "itunes:explicit")),
+      author: sanitizeText(get(channel, rdf ? "dc:creator" : "itunes:author")),
+      language: sanitizeText(get(channel, rdf ? "dc:language" : "language")),
+      explicit: rdf ? null : parseExplicit(get(channel, "itunes:explicit")),
       website: link,
-      categories: parseCategories(get(channel, "itunes:category")),
-      tags: null,
-    };
-  }
-
-  if (get(xml, "RDF")) {
-    const channel = channelOf(xml, "RDF");
-    const rawLink = pageLink(channel);
-    const link = httpsUrl(rawLink);
-    return {
-      channel_id: generateChannelId(rawLink),
-      rss,
-      title: sanitizeText(get(channel, "title")),
-      description: sanitizeText(get(channel, "description")),
-      thumb: httpsUrl(findThumbnail(channel)),
-      updated_at: new Date(),
-      author: sanitizeText(get(channel, "dc:creator")),
-      language: sanitizeText(get(channel, "dc:language")),
-      explicit: null,
-      website: link,
-      categories: null,
+      categories: rdf ? null : parseCategories(get(channel, "itunes:category")),
       tags: null,
     };
   }
