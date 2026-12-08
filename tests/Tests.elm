@@ -112,9 +112,9 @@ sampleFeed =
     }
 
 
-loadedLib : Main.Loadable Main.Library
+loadedLib : Result String Main.Library
 loadedLib =
-    Main.Loadable (Just (Ok sampleLibrary))
+    Ok sampleLibrary
 
 
 loadedFeed : Main.Loadable Main.Feed
@@ -223,6 +223,11 @@ parseHelpers =
                 Main.startSearch "https://"
                     |> Tuple.first
                     |> Expect.equal (Main.Loadable (Just (Err "Expected a feed URL like https://example.com/feed.xml, received \"https://\". Fix the URL, or search by name.")))
+        , test "startSearch: an empty or blank query yields no results and sends no request" <|
+            \_ ->
+                [ "", "   " ]
+                    |> List.map (Main.startSearch >> Tuple.first)
+                    |> Expect.equal [ Main.Loadable (Just (Ok [])), Main.Loadable (Just (Ok [])) ]
         , test "parseDuration: HH:MM:SS, MM:SS, and raw seconds" <|
             \_ ->
                 [ "01:02:03", "45:30", "90" ]
@@ -273,11 +278,11 @@ navigation =
             \_ ->
                 Main.navigableEpisodeIds Nothing (Just { query = "x", results = Main.Loadable Nothing }) Nothing Nothing loadedLib
                     |> Expect.equal ( [], Nothing )
-        , test "navigableEpisodeIds: empty or unloaded library → []" <|
+        , test "navigableEpisodeIds: empty or failed library → []" <|
             \_ ->
-                [ ( "empty", Main.Loadable (Just (Ok emptyLibrary)) ), ( "unloaded", Main.Loadable Nothing ) ]
+                [ ( "empty", Ok emptyLibrary ), ( "failed", Err "x" ) ]
                     |> List.map (Tuple.mapSecond (Main.navigableEpisodeIds Nothing Nothing Nothing Nothing))
-                    |> Expect.equal [ ( "empty", ( [], Nothing ) ), ( "unloaded", ( [], Nothing ) ) ]
+                    |> Expect.equal [ ( "empty", ( [], Nothing ) ), ( "failed", ( [], Nothing ) ) ]
         , test "navigableEpisodeIds: watched items are filtered out of queue" <|
             \_ ->
                 let
@@ -287,7 +292,7 @@ navigation =
                             , watched = Set.fromList [ "ep4" ]
                         }
                 in
-                Main.navigableEpisodeIds Nothing Nothing Nothing Nothing (Main.Loadable (Just (Ok lib)))
+                Main.navigableEpisodeIds Nothing Nothing Nothing Nothing (Ok lib)
                     |> Tuple.first
                     |> Expect.equal [ "ep3" ]
         , test "navigableEpisodeIds: my feed walks the grid: new queue items, then the snapshot, watched or not" <|
@@ -303,7 +308,7 @@ navigation =
                         Just [ sampleEpisode "b", sampleEpisode "a" ]
                 in
                 [ Nothing, Just (Set.singleton "x") ]
-                    |> List.map (\refreshing -> Main.navigableEpisodeIds Nothing Nothing snap refreshing (Main.Loadable (Just (Ok lib))) |> Tuple.first)
+                    |> List.map (\refreshing -> Main.navigableEpisodeIds Nothing Nothing snap refreshing (Ok lib) |> Tuple.first)
                     |> Expect.equal [ [ "new", "b", "a" ], [ "b", "a" ] ]
         , test "findSelectedEpisode: returns queue episode when id matches" <|
             \_ ->
@@ -317,7 +322,7 @@ navigation =
                     |> Expect.equal (Just "ep1")
         , test "findSelectedEpisode: falls back to watch history for an unsubscribed episode" <|
             \_ ->
-                Main.findSelectedEpisode (Just "hist-1") Nothing (Main.Loadable (Just (Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] })))
+                Main.findSelectedEpisode (Just "hist-1") Nothing (Ok { sampleLibrary | watchHistory = [ sampleEpisode "hist-1" ] })
                     |> Maybe.map (Tuple.mapFirst .id)
                     |> Expect.equal (Just ( "hist-1", Nothing ))
         , test "findSelectedEpisode: unknown episode id → Nothing" <|
