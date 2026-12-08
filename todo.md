@@ -10,14 +10,9 @@
   - Parked: Taylor decides how whisper.cpp shares pc's GPU with llama.cpp: a nightly window that stops llama.cpp, or CPU only.
   1. Download audio with yt-dlp and run whisper.cpp on pc's GPU. Store text in a `transcript` table with a tsvector. Blocked: a run of days
      on pc's GPU, which llama.cpp also uses.
-- [ ] Each stored channel's `rss` is its feed URL, not its website.
-  - Before this change, `parse()` stored the `<link>` page in `channel.rss` for RSS 2.0, Atom, and RDF feeds. Search cards then subscribe to
-    a page that is not a feed, and refresh fetches that page. New rows now store the fetched URL. Old rows keep the website.
-  - Blocked: the `taylor` role cannot read `channel`, and an agent may not touch the production database.
-  1. Count the bad rows: `select count(*) from channel where rss = website and rss not like '%youtube.com/feeds/%'`.
-  2. Repair them from the proxy log or from feeds that clients fetched, or delete the rows and let the next proxy fetch recreate them.
-- [ ] Production drops the unused episode index that db.sql no longer creates.
-  - Every `published_at` order also filters by `channel_id`, so `episode_channel_id_published_at_idx` serves it. The dropped index only
-    costs a write per episode insert or update. db.sql reaches production only by hand (`psql -f db.sql`), so the drop is manual.
-  - Blocked: an agent may not touch the production database.
-  1. On pc, run `psql telecast -c 'drop index concurrently if exists episode_published_at_idx;'` as a role that owns the index.
+- [ ] 85 channel rows whose `rss` holds the website, with no feed found, leave the database or stay.
+  - Old `parse()` stored the `<link>` page as `channel.rss`. A repair found and stored the feed URL for the rest: YouTube rows from
+    their channel id, others by feed autodiscovery checked against `channel_id`. For these 85 the site is dead or none of its feeds has a
+    matching `<link>`, so refresh fails them each run. The rows before the repair are in `.claude/channel-rss-backup.csv`.
+  1. Decide: delete them (`delete from channel where rss = website and rss not like '%youtube.com/feeds/%' and last_error is not null`,
+     which cascades to their episodes), or keep them failing.
