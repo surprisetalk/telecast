@@ -254,7 +254,7 @@ update msg model =
         FeedFetched rssUrl (Ok feed) ->
             let
                 c =
-                    (\ch -> { ch | rss = rssUrl }) feed.channel
+                    feed.channel
 
                 correctedFeed =
                     { channel = c, episodes = Dict.map (\_ ep -> enrichEpisodeWith c ep) feed.episodes }
@@ -363,13 +363,17 @@ update msg model =
         SearchSubmitting ->
             case model.search of
                 Just searchState ->
-                    let
-                        ( results, cmd ) =
-                            startSearch searchState.query
-                    in
-                    ( { model | search = Just { searchState | results = results } }
-                    , Cmd.batch [ Nav.pushUrl model.key ("/?q=" ++ Url.percentEncode searchState.query), cmd ]
-                    )
+                    if searchState.query == "tag:saved" then
+                        ( model, Nav.pushUrl model.key "/?tag=saved" )
+
+                    else
+                        let
+                            ( results, cmd ) =
+                                startSearch searchState.query
+                        in
+                        ( { model | search = Just { searchState | results = results } }
+                        , Cmd.batch [ Nav.pushUrl model.key ("/?q=" ++ Url.percentEncode searchState.query), cmd ]
+                        )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -405,7 +409,7 @@ update msg model =
                     ( modelWithChannel
                     , Cmd.batch
                         [ saveCmd
-                        , fetchFeed channelId (InitialFeedFetched channelId channel)
+                        , fetchFeed channel.rss (InitialFeedFetched channelId channel)
                         ]
                     )
 
@@ -476,10 +480,7 @@ update msg model =
                                                 (Just
                                                     (result
                                                         |> Result.map
-                                                            (\feed ->
-                                                                -- An RSS 2.0 <channel><link> is the website, not the feed, so the card takes the fetched URL, as FeedFetched does.
-                                                                [ (\c -> { c | rss = rssUrl }) feed.channel ]
-                                                            )
+                                                            (\feed -> [ feed.channel ])
                                                     )
                                                 )
                                     }
@@ -584,7 +585,7 @@ update msg model =
                                 targets
                                     |> List.map
                                         (\c ->
-                                            fetchFeed (Url.toString c.rss) (DiscoverFeedFetched c.rss)
+                                            fetchFeed c.rss (DiscoverFeedFetched c.rss)
                                         )
 
                             pendingUrls =
@@ -635,11 +636,8 @@ update msg model =
                             Dict.keys lib.channels
 
                         cmds =
-                            rssUrls
-                                |> List.map
-                                    (\rss ->
-                                        fetchFeed rss (RefreshFeedFetched rss)
-                                    )
+                            Dict.toList lib.channels
+                                |> List.map (\( key, c ) -> fetchFeed c.rss (RefreshFeedFetched key))
                     in
                     if List.isEmpty rssUrls then
                         ( model, Cmd.none )
@@ -697,7 +695,7 @@ update msg model =
             case model.channel of
                 Just ( rssUrl, _ ) ->
                     ( { model | channel = Just ( rssUrl, Loadable Nothing ) }
-                    , fetchFeed (Url.toString rssUrl) (FeedFetched rssUrl)
+                    , fetchFeed rssUrl (FeedFetched rssUrl)
                     )
 
                 Nothing ->
@@ -827,7 +825,7 @@ route url modelIn =
     case ( url.path, searchQuery, tagFilter ) of
         -- Remix: /remix?src=...&t=90,150. The view reads model.remix; no episode plays, so none enters the history.
         ( "/remix", _, _ ) ->
-            ( { model | search = Nothing, channel = Nothing, episode = Nothing, feedSnapshot = Nothing, showHistory = False }
+            ( { model | search = Nothing, channel = Nothing, episode = Nothing, feedSnapshot = Nothing }
             , Cmd.none
             )
 
@@ -965,11 +963,11 @@ loadChannel rss episodeId model =
 
                 Nothing ->
                     ( { model | channel = Just ( rssUrl, Loadable Nothing ), search = Nothing, episode = episodeId }
-                    , fetchFeed rss (FeedFetched rssUrl)
+                    , fetchFeed rssUrl (FeedFetched rssUrl)
                     )
 
         Nothing ->
-            ( { model | search = Nothing, channel = Nothing }, Cmd.none )
+            ( { model | channel = Nothing, episode = episodeId, search = Just { query = rss, results = Loadable (Just (Err ("Expected a feed URL in the path, like /" ++ Url.percentEncode "https://example.com/feed.xml" ++ ", received " ++ quoted rss ++ ". Search for the channel by name."))) } }, Cmd.none )
 
 
 
@@ -1011,7 +1009,18 @@ view model =
                                                 else
                                                     "\"" ++ query ++ "\""
                                         in
-                                        [ a [ href ("/?q=" ++ Url.percentEncode query), class "back" ] [ text label ] ]
+                                        [ a
+                                            [ href
+                                                (if query == "tag:saved" then
+                                                    "/?tag=saved"
+
+                                                 else
+                                                    "/?q=" ++ Url.percentEncode query
+                                                )
+                                            , class "back"
+                                            ]
+                                            [ text label ]
+                                        ]
                                     )
                                 |> Maybe.withDefault []
                             , model.channel
@@ -1399,21 +1408,20 @@ viewEpisodeCard maybeLib maybeRss episode =
             [ a [ href (episodeUrl maybeRss episode.id), class "episode-title" ]
                 [ viewLive episode.live, text (episodePrefix ++ episode.title) ]
             , div [ class "episode-meta-row" ]
-                [ case ( maybeRss, episode.channelTitle, episode.publishedAt ) of
-                    ( Just _, _, Just date ) ->
-                        div [ class "episode-meta" ] [ text date ]
+                [ div [ class "episode-meta" ]
+                    [ text
+                        (String.join " · "
+                            (List.filterMap identity
+                                [ if maybeRss == Nothing then
+                                    episode.channelTitle
 
-                    ( Nothing, Just channelName, Just date ) ->
-                        div [ class "episode-meta" ] [ text (channelName ++ " · " ++ date) ]
-
-                    ( Nothing, Just channelName, Nothing ) ->
-                        div [ class "episode-meta" ] [ text channelName ]
-
-                    ( Nothing, Nothing, Just date ) ->
-                        div [ class "episode-meta" ] [ text date ]
-
-                    _ ->
-                        div [ class "episode-meta" ] []
+                                  else
+                                    Nothing
+                                , episode.publishedAt
+                                ]
+                            )
+                        )
+                    ]
                 , case maybeLib of
                     Just lib ->
                         if Set.member episode.id lib.watched then
@@ -1711,14 +1719,14 @@ feedResponse res =
             Err (Failed "Expected to reach the server, received a network error. Check your connection, then retry.")
 
 
-fetchFeed : String -> (Result String Feed -> msg) -> Cmd msg
+fetchFeed : Url -> (Result String Feed -> msg) -> Cmd msg
 fetchFeed rss toMsg =
     let
         get =
             Http.task
                 { method = "GET"
                 , headers = []
-                , url = "/proxy/rss/" ++ Url.percentEncode rss
+                , url = "/proxy/rss/" ++ Url.percentEncode (Url.toString rss)
                 , body = Http.emptyBody
 
                 -- The proxy gives up on an upstream after 15 s, so 60 s means the proxy or the network hangs.
@@ -1734,7 +1742,7 @@ fetchFeed rss toMsg =
                 case err of
                     Busy _ ->
                         -- A refresh starts many feeds at once. A per-URL offset of 0 to 2 s keeps their retries from landing together.
-                        Process.sleep (toFloat (3000 + String.foldl (\c h -> modBy 2000 (h * 31 + Char.toCode c)) 0 rss))
+                        Process.sleep (toFloat (3000 + String.foldl (\c h -> modBy 2000 (h * 31 + Char.toCode c)) 0 (Url.toString rss)))
                             |> Task.andThen (\_ -> get)
 
                     Failed _ ->
@@ -1750,7 +1758,7 @@ fetchFeed rss toMsg =
                         Failed e ->
                             e
                 )
-                >> Result.andThen (X.run feedDecoder)
+                >> Result.andThen (X.run (feedDecoder rss))
                 >> toMsg
             )
 
@@ -1799,7 +1807,7 @@ startSearch query =
         in
         case Url.fromString normalized of
             Just rssUrl ->
-                ( Loadable Nothing, fetchFeed (Url.toString rssUrl) (SearchUrlFetched query rssUrl) )
+                ( Loadable Nothing, fetchFeed rssUrl (SearchUrlFetched query rssUrl) )
 
             Nothing ->
                 ( Loadable (Just (Err ("Expected a feed URL like https://example.com/feed.xml, received " ++ quoted query ++ ". Fix the URL, or search by name.")))
@@ -2181,8 +2189,8 @@ urlDecoder_ str =
         |> Maybe.withDefault (X.fail ("Invalid URL:" ++ str))
 
 
-feedDecoder : X.Decoder Feed
-feedDecoder =
+feedDecoder : Url -> X.Decoder Feed
+feedDecoder rss =
     -- RSS 1.0 (<rdf:RDF>) puts its items beside the channel.
     -- REVIEW: A feed with root <item>s decodes as RSS 1.0 only, so a bad item is an error. Alternative: one more oneOf branch. Its failure
     -- falls through to RSS 2.0, which finds no items and shows an empty feed.
@@ -2191,24 +2199,22 @@ feedDecoder =
             (\rootItems ->
                 if List.isEmpty rootItems then
                     X.oneOf
-                        [ youtubeFormatDecoder
-                        , rssDecoder [ "channel", "item" ] podcastItemDecoder
-                        , rssDecoder [ "channel", "item" ] standardItemDecoder
+                        [ youtubeFormatDecoder rss
+                        , rssDecoder rss [ "channel", "item" ] (X.oneOf [ podcastItemDecoder, standardItemDecoder ])
                         ]
 
                 else
-                    rssDecoder [ "item" ] standardItemDecoder
+                    rssDecoder rss [ "item" ] standardItemDecoder
             )
 
 
-youtubeFormatDecoder : X.Decoder Feed
-youtubeFormatDecoder =
+youtubeFormatDecoder : Url -> X.Decoder Feed
+youtubeFormatDecoder rss =
     X.map2 Feed
-        (X.succeed mkChannel
+        (X.succeed (mkChannel rss)
             |> X.requiredPath [ "title" ] (X.single X.string)
             |> X.optionalPath [ "description" ] (X.single X.string) ""
             |> X.possiblePath [ "thumbnail", "url" ] (X.single (X.string |> X.andThen urlDecoder_))
-            |> X.requiredPath [ "author", "uri" ] (X.single (X.string |> X.andThen urlDecoder_))
         )
         (X.path [ "entry" ]
             (X.list youtubeEntryDecoder)
@@ -2258,14 +2264,13 @@ youtubeEntryDecoder =
         )
 
 
-rssDecoder : List String -> X.Decoder Episode -> X.Decoder Feed
-rssDecoder itemPath itemDecoder =
+rssDecoder : Url -> List String -> X.Decoder Episode -> X.Decoder Feed
+rssDecoder rss itemPath itemDecoder =
     X.map3 (\channel live items -> Feed channel (makeEpisodeDict (mergeLive (List.filterMap identity live) items)))
-        (X.succeed mkChannel
+        (X.succeed (mkChannel rss)
             |> X.requiredPath [ "channel", "title" ] (X.single X.string)
             |> X.optionalPath [ "channel", "description" ] (X.single X.string) ""
             |> X.possiblePath [ "channel", "image", "url" ] (X.single (X.string |> X.andThen urlDecoder_))
-            |> X.requiredPath [ "channel", "link" ] (X.single (X.string |> X.andThen urlDecoder_))
         )
         (X.path [ "channel", "podcast:liveItem" ] (X.list liveItemDecoder))
         (X.path itemPath (X.list itemDecoder))
@@ -2334,8 +2339,8 @@ podcastItemDecoder =
         }
 
 
-mkChannel : String -> String -> Maybe Url -> Url -> Channel
-mkChannel title description thumb rss =
+mkChannel : Url -> String -> String -> Maybe Url -> Channel
+mkChannel rss title description thumb =
     { title = title
     , description = description
     , thumb = thumb

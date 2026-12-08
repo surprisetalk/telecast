@@ -495,12 +495,12 @@ feedDecoders =
     describe "Feed XML decoders"
         [ test "feedDecoder parses a podcast RSS feed and its episode durations" <|
             \_ ->
-                X.run Main.feedDecoder podcastXml
+                X.run (Main.feedDecoder exampleUrl) podcastXml
                     |> Result.map (\f -> ( f.channel.title, f.episodes |> Dict.values |> List.filterMap .durationSeconds |> List.sort ))
                     |> Expect.equal (Ok ( "Test Podcast", [ 2730, 3723 ] ))
         , test "feedDecoder parses an RSS 1.0 feed, whose items are siblings of its channel" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     """<?xml version="1.0"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
   <channel rdf:about="https://r.example/"><title>R</title><link>https://r.example/</link><description>d</description></channel>
@@ -511,16 +511,26 @@ feedDecoders =
                     |> Expect.equal (Ok ( "R", [ "https://r.example/1", "https://r.example/2" ] ))
         , test "feedDecoder fails an RSS 1.0 feed with a bad item, and does not show it as an empty RSS 2.0 feed" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
   <channel><title>R</title><link>https://r.example/</link></channel>
   <item><title>No link</title></item>
 </rdf:RDF>"""
                     |> Result.toMaybe
                     |> Expect.equal Nothing
+        , test "podcast feed: an item without an enclosure does not take the enclosure from the other items" <|
+            \_ ->
+                X.run (Main.feedDecoder exampleUrl)
+                    """<rss version="2.0"><channel>
+  <title>P</title><link>https://p.example/</link>
+  <item><guid>p-1</guid><title>Episode</title><link>https://p.example/page/1</link><enclosure url="https://p.example/1.mp3" length="1" type="audio/mpeg" /></item>
+  <item><guid>p-2</guid><title>Announcement</title><link>https://p.example/page/2</link></item>
+</channel></rss>"""
+                    |> Result.map (.episodes >> Dict.values >> List.map (\e -> ( e.id, Url.toString e.src )) >> List.sort)
+                    |> Expect.equal (Ok [ ( "p-1", "https://p.example/1.mp3" ), ( "p-2", "https://p.example/page/2" ) ])
         , test "podcast feed: a padded season parses, and a bad episode number or duration decodes to Nothing" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     """<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
   <title>S</title><link>https://s.example/</link>
   <item>
@@ -533,7 +543,7 @@ feedDecoders =
                     |> Expect.equal (Ok (Just ( Just 2, Nothing, Nothing )))
         , test "liveItem: live and pending decode with status, ended is dropped, live sorts first" <|
             \_ ->
-                X.run Main.feedDecoder liveXml
+                X.run (Main.feedDecoder exampleUrl) liveXml
                     |> Result.map
                         (\f ->
                             f.episodes
@@ -557,7 +567,7 @@ feedDecoders =
                     |> List.map
                         (\snippet ->
                             ( snippet
-                            , X.run Main.feedDecoder (String.replace "</channel>" (snippet ++ "</channel>") liveXml)
+                            , X.run (Main.feedDecoder exampleUrl) (String.replace "</channel>" (snippet ++ "</channel>") liveXml)
                                 |> Result.map (.episodes >> Dict.keys >> List.sort)
                             )
                         )
@@ -565,13 +575,13 @@ feedDecoders =
                     |> Expect.equal []
         , test "liveItem: a live item without start still plays" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     (String.replace " start=\"2021-09-26T07:30:00.000-0600\"" "" liveXml)
                     |> Result.map (.episodes >> Dict.get "e32b4890-983b-4ce5-8b46-f2a6eb4b39be" >> Maybe.map .live)
                     |> Expect.equal (Ok (Just (Just Main.Live)))
         , test "liveItem: a live item sharing a guid with a regular item stays live" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     (String.replace "<guid>vod-1</guid>" "<guid>pending-1</guid>" liveXml)
                     |> Result.map (.episodes >> Dict.get "pending-1" >> Maybe.map .live)
                     |> Expect.equal (Ok (Just (Just Main.Pending)))
@@ -597,7 +607,7 @@ feedDecoders =
                     ()
         , test "feedDecoder parses a YouTube channel feed and flags a /shorts/ link as isShort" <|
             \_ ->
-                X.run Main.feedDecoder youtubeXml
+                X.run (Main.feedDecoder exampleUrl) youtubeXml
                     |> Result.map
                         (\f ->
                             ( f.channel.title
@@ -617,7 +627,7 @@ feedDecoders =
                         )
         , test "feedDecoder parses a standard RSS feed" <|
             \_ ->
-                X.run Main.feedDecoder
+                X.run (Main.feedDecoder exampleUrl)
                     """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
   <channel>
@@ -638,10 +648,17 @@ feedDecoders =
 </rss>"""
                     |> Result.map (\f -> ( f.channel.title, Dict.size f.episodes ))
                     |> Expect.equal (Ok ( "Standard RSS", 1 ))
+        , test "feedDecoder decodes a feed with no channel link or author uri, and its channel takes the fetched URL" <|
+            \_ ->
+                [ "<rss version=\"2.0\"><channel><title>No link</title><item><guid>n-1</guid><title>T</title><link>https://n.example/1</link></item></channel></rss>"
+                , String.replace "<uri>https://www.youtube.com/channel/UCabc</uri>" "" youtubeXml
+                ]
+                    |> List.map (X.run (Main.feedDecoder exampleUrl) >> Result.map (.channel >> .rss))
+                    |> Expect.equal [ Ok exampleUrl, Ok exampleUrl ]
         , test "feedDecoder returns Err on an unknown XML root and on HTML input" <|
             \_ ->
                 [ "<?xml version=\"1.0\"?><unknown>nope</unknown>", "<!doctype html><html><body>not a feed</body></html>" ]
-                    |> List.filter (X.run Main.feedDecoder >> Result.toMaybe >> (/=) Nothing)
+                    |> List.filter (X.run (Main.feedDecoder exampleUrl) >> Result.toMaybe >> (/=) Nothing)
                     |> Expect.equal []
         ]
 
