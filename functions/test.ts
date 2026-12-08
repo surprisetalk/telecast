@@ -488,6 +488,8 @@ Deno.test("parse: a feed with no root, or no element that holds its link, throws
     [`<RDF><item><title>x</title></item></RDF>`, "Expected <RDF> to have a <channel> element, received none."],
     [`<feed><title>x</title></feed>`, "Expected <feed> to have a <link>, received none."],
     [`<feed>text</feed>`, "Expected <feed> to have a <link>, received none."],
+    [`<rss></rss>`, "Expected <rss> to have a <channel> element, received none."],
+    [`<feed/>`, "Expected <feed> to have a <link>, received none."],
   ];
   for (const [xml, message] of rows) assertThrows(() => parse(xml, "https://feed.example.com/"), Error, message);
 });
@@ -921,17 +923,24 @@ Deno.test("handleThumbProxy: cache miss → fetch → resize to 256 px webp → 
   assertExists(await cache.get(`small/${thumbUrl}`));
 });
 
-Deno.test("handleThumbProxy: bytes sharp cannot read → fallback SVG + logs type and URL, caches nothing", async () => {
-  const cache = await tempCache();
-  const thumbUrl = "https://example.com/corrupt.jpg";
-  const fetcher = mockFetch({ [thumbUrl]: new Response("fake-image", { headers: { "content-type": "image/jpeg" } }) });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, `sharp could not resize image/jpeg from ${JSON.stringify(thumbUrl)}`);
-  assertEquals(await Array.fromAsync(Deno.readDir(cache.dir)), []);
+Deno.test("handleThumbProxy: bytes sharp cannot read or over 25 megapixels → fallback SVG + logs type and URL, caches nothing", async () => {
+  const bomb = await sharp({ create: { width: 6000, height: 5000, channels: 3, background: "#000" } }).png().toBuffer();
+  const rows: [string, string, Uint8Array<ArrayBuffer>, string][] = [
+    ["https://example.com/corrupt.jpg", "image/jpeg", new TextEncoder().encode("fake-image"), ""],
+    ["https://example.com/bomb.png", "image/png", new Uint8Array(bomb), "pixel limit"],
+  ];
+  for (const [thumbUrl, type, bytes, extra] of rows) {
+    const cache = await tempCache();
+    const fetcher = mockFetch({ [thumbUrl]: () => new Response(bytes, { headers: { "content-type": type } }) });
+    const { result: res, logs } = await captureConsoleError(() =>
+      handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
+    );
+    assertEquals(res.headers.get("content-type"), "image/svg+xml");
+    assertEquals(logs.length, 1);
+    assertStringIncludes(logs[0]!, `sharp could not resize ${type} from ${JSON.stringify(thumbUrl)}`);
+    assertStringIncludes(logs[0]!, extra);
+    assertEquals(await Array.fromAsync(Deno.readDir(cache.dir)), []);
+  }
 });
 
 // A body of `mb` 1 MB chunks with no content-length, so only counting bytes can stop it.
@@ -979,19 +988,6 @@ dbTest("proxies: a scheme other than http or https returns 400 before any fetch 
     assertEquals([thumb.status, await thumb.text()], [400, expected]);
     assertEquals(fetcher.calls, []);
   }
-});
-
-Deno.test("handleThumbProxy: an image over 25 megapixels → fallback SVG + logs the pixel limit", async () => {
-  const thumbUrl = "https://example.com/bomb.png";
-  const png = await sharp({ create: { width: 6000, height: 5000, channels: 3, background: "#000" } }).png().toBuffer();
-  const fetcher = mockFetch({ [thumbUrl]: () => new Response(new Uint8Array(png), { headers: { "content-type": "image/png" } }) });
-  const { result: res, logs } = await captureConsoleError(async () =>
-    handleThumbProxy({ cache: await tempCache(), fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, `sharp could not resize image/png from ${JSON.stringify(thumbUrl)}`);
-  assertStringIncludes(logs[0]!, "pixel limit");
 });
 
 Deno.test("handleThumbProxy: a Busy refusal from reservePixels propagates and logs nothing", async () => {

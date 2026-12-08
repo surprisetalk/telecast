@@ -327,7 +327,7 @@ function channel(xmlText: string, sourceUrl: string): Channel {
   const xml = parseXml(xmlText);
 
   const feed = get(xml, "feed");
-  if (feed) {
+  if (feed !== undefined) {
     const ytChannelId = extractYoutubeChannelId(feed);
     if (ytChannelId) {
       const authorUri = httpsUrl(get(feed, "author", "uri"));
@@ -371,7 +371,7 @@ function channel(xmlText: string, sourceUrl: string): Channel {
     };
   }
 
-  const root = get(xml, "rss") ? "rss" : get(xml, "RDF") ? "RDF" : undefined;
+  const root = get(xml, "rss") !== undefined ? "rss" : get(xml, "RDF") !== undefined ? "RDF" : undefined;
   if (root) {
     const channel = get(xml, root, "channel");
     // refresh records a throw as a failed channel. The old parser threw for a <channel> that is missing or holds only text, so such a
