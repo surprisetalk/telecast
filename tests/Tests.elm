@@ -97,16 +97,13 @@ emptyLibrary =
 sampleFeed : Main.Feed
 sampleFeed =
     let
-        ep1 =
-            sampleEpisode "feed-ep-1"
-
         ep2 =
             sampleEpisode "feed-ep-2"
     in
     { channel = sampleChannel
     , episodes =
         Dict.fromList
-            [ ( "feed-ep-1", ep1 )
+            [ ( "feed-ep-1", sampleEpisode "feed-ep-1" )
             , ( "feed-ep-2", { ep2 | index = 1 } )
             ]
     }
@@ -131,12 +128,24 @@ loadedFeed =
 libraryCodecs : Test
 libraryCodecs =
     describe "Library codecs"
-        [ test "libraryEncoder → libraryDecoder round-trips sample library" <|
+        [ test "libraryEncoder → libraryDecoder round-trips a library with history, discover, and a live episode" <|
             \_ ->
-                sampleLibrary
+                let
+                    ep =
+                        sampleEpisode "live"
+
+                    lib =
+                        { sampleLibrary
+                            | queue = Dict.insert "live" { ep | live = Just Main.Live } sampleLibrary.queue
+                            , watchHistory = [ sampleEpisode "hist" ]
+                            , discover = [ { rss = exampleUrl, episode = { ep | live = Just Main.Pending } } ]
+                            , discoverAt = Just 1700000000000
+                        }
+                in
+                lib
                     |> Main.libraryEncoder
                     |> D.decodeValue Main.libraryDecoder
-                    |> Expect.equal (Ok sampleLibrary)
+                    |> Expect.equal (Ok lib)
         , test "libraryDecoder accepts JSON missing optional 'queue' key" <|
             \_ ->
                 E.object
@@ -549,17 +558,6 @@ feedDecoders =
                     (String.replace "<guid>vod-1</guid>" "<guid>pending-1</guid>" liveXml)
                     |> Result.map (.episodes >> Dict.get "pending-1" >> Maybe.map .live)
                     |> Expect.equal (Ok (Just (Just Main.Pending)))
-        , test "liveItem: episode codec keeps live status" <|
-            \_ ->
-                let
-                    ep =
-                        sampleEpisode "x"
-                in
-                { ep | live = Just Main.Live }
-                    |> Main.episodeEncoder
-                    |> D.decodeValue Main.episodeDecoder
-                    |> Result.map .live
-                    |> Expect.equal (Ok (Just Main.Live))
         , test "an episode row and the player title show the live status" <|
             \_ ->
                 let

@@ -248,7 +248,6 @@ header a[href="/"]:first-child {
 }
 
 header a {
-  color: var(--ink);
   transition: color var(--dur) var(--ease);
 }
 
@@ -269,14 +268,11 @@ header .back:hover {
 }
 
 .header-actions {
-  gap: var(--s-2);
   flex-shrink: 0;
 }
 
 a.header-action {
-  font-family: var(--font-mono);
   font-size: var(--t-xs);
-  font-weight: 500;
   letter-spacing: 0.12em;
   color: var(--ink-2);
   padding: var(--s-2) var(--s-3);
@@ -357,7 +353,6 @@ audio#player {
 #player-info h2 {
   font-size: var(--t-xl);
   font-weight: 600;
-  color: var(--ink);
   margin-bottom: var(--s-2);
   max-width: 40ch;
 }
@@ -379,7 +374,6 @@ audio#player {
    Search page
    -------------------------------------------------------------------------- */
 #search form {
-  gap: var(--s-2);
   margin-bottom: var(--s-5);
 }
 
@@ -426,7 +420,6 @@ audio#player {
   font-weight: 500;
   letter-spacing: 0.06em;
   color: var(--ink-2);
-  background: transparent;
   border: 1px solid var(--border);
   border-radius: 999px;
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
@@ -494,7 +487,6 @@ a.tag:hover {
 .episode-thumb-wrapper,
 .channel-thumb-wrapper {
   position: relative;
-  width: 100%;
   aspect-ratio: 16 / 9;
   background: var(--surface-2);
   overflow: hidden;
@@ -606,7 +598,6 @@ img[data-thumb] {
   font-size: var(--t-md);
   font-weight: 500;
   line-height: 1.24;
-  color: var(--ink);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -749,7 +740,6 @@ img[data-thumb] {
 }
 
 .channel-header p {
-  font-size: var(--t-base);
   color: var(--ink-2);
   line-height: 1.7;
   max-width: 70ch;
@@ -979,7 +969,6 @@ img[data-thumb] {
 
 *::-webkit-scrollbar-thumb:hover {
   background-color: var(--accent);
-  background-clip: padding-box;
 }
 
 /* --------------------------------------------------------------------------
