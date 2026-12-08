@@ -251,6 +251,9 @@ Deno.test("sanitizeText", () => {
     { name: "undefined", input: undefined, expected: null },
     { name: "empty string", input: "", expected: null },
     { name: "blank string", input: "   ", expected: null },
+    { name: "number text", input: 0, expected: "0" },
+    { name: "boolean text", input: false, expected: "false" },
+    { name: "zero text with attributes", input: { "#text": 0, "@_type": "text" }, expected: "0" },
   ];
   for (const { name, input, expected } of rows) assertEquals(sanitizeText(input), expected, name);
   assertThrows(() => sanitizeText("a &#99999999; b"), Error, "Numeric entity &#99999999; is out of range");
@@ -387,6 +390,10 @@ Deno.test("parse: RSS 2.0 podcast", () => {
   const rows = [
     ["rss, repeated media:thumbnail", `<rss><channel><link>https://a.example/</link>${thumbs}</channel></rss>`],
     ["atom, repeated media:thumbnail", `<feed><link href="https://a.example/"/>${thumbs}</feed>`],
+    [
+      "rss, repeated image",
+      `<rss><channel><link>https://a.example/</link><image><url>https://x/7.jpg</url></image><image><url>https://x/8.jpg</url></image></channel></rss>`,
+    ],
   ];
   for (const [name, xml] of rows) assertEquals(parse(xml, "https://feed.example.com/").thumb, "https://x/7.jpg", name);
   assertEquals(channel.categories, ["Technology", "Podcasting"]);

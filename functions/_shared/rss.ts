@@ -154,8 +154,8 @@ export function httpsUrl(url: unknown): string | null {
 export function sanitizeText(raw: unknown): string | null {
   // fast-xml-parser returns an array for a repeated tag, and keeps CDATA, or the text of an element with attributes, under "#text".
   const node = Array.isArray(raw) ? raw[0] : raw;
-  if (!node) return null;
-  let text = String(typeof node === "object" ? get(node, "#text") || node : node);
+  if (node === undefined || node === null) return null;
+  let text = String(typeof node === "object" ? get(node, "#text") ?? node : node);
 
   text = text.replace(/<[^>]*>/g, "");
   for (const m of text.matchAll(/&#(?:x([0-9a-f]+)|(\d+));/gi)) {
@@ -322,7 +322,7 @@ function channelOf(xml: unknown, root: "rss" | "RDF"): unknown {
 
 // The result goes to httpsUrl unnarrowed, so an image that is not text fails the feed.
 function findThumbnail(channel: unknown): unknown {
-  return get(channel, "image", "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
+  return get(list(get(channel, "image"))[0], "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
     get(list(get(channel, "media:thumbnail"))[0], "@_url") || null;
 }
 
