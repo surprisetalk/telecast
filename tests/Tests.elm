@@ -459,15 +459,6 @@ feedDecoders =
 </rdf:RDF>"""
                     |> Result.map (\f -> ( f.channel.title, f.episodes |> Dict.values |> List.map (.src >> Url.toString) |> List.sort ))
                     |> Expect.equal (Ok ( "R", [ "https://r.example/1", "https://r.example/2" ] ))
-        , test "feedDecoder fails an RSS 1.0 feed with a bad item, and does not show it as an empty RSS 2.0 feed" <|
-            \_ ->
-                X.run (Main.feedDecoder exampleUrl)
-                    """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
-  <channel><title>R</title><link>https://r.example/</link></channel>
-  <item><title>No link</title></item>
-</rdf:RDF>"""
-                    |> Result.toMaybe
-                    |> Expect.equal Nothing
         , test "podcast feed: an item without an enclosure does not take the enclosure from the other items" <|
             \_ ->
                 X.run (Main.feedDecoder exampleUrl)
@@ -582,9 +573,15 @@ feedDecoders =
                 ]
                     |> List.map (X.run (Main.feedDecoder exampleUrl) >> Result.map (.channel >> .rss))
                     |> Expect.equal [ Ok exampleUrl, Ok exampleUrl ]
-        , test "feedDecoder returns Err on an unknown XML root and on HTML input" <|
+        , test "feedDecoder returns Err on an unknown root, on HTML, and on an RSS 1.0 feed with a bad item, which does not become an empty RSS 2.0 feed" <|
             \_ ->
-                [ "<?xml version=\"1.0\"?><unknown>nope</unknown>", "<!doctype html><html><body>not a feed</body></html>" ]
+                [ "<?xml version=\"1.0\"?><unknown>nope</unknown>"
+                , "<!doctype html><html><body>not a feed</body></html>"
+                , """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+  <channel><title>R</title><link>https://r.example/</link></channel>
+  <item><title>No link</title></item>
+</rdf:RDF>"""
+                ]
                     |> List.filter (X.run (Main.feedDecoder exampleUrl) >> Result.toMaybe >> (/=) Nothing)
                     |> Expect.equal []
         ]

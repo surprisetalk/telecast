@@ -1956,7 +1956,7 @@ stepEpisode delta model =
         ( ids, maybeRss ) =
             navigableEpisodeIds model.channel model.search model.feedSnapshot model.refreshing model.library
     in
-    if List.isEmpty ids || (delta < 0 && model.episode == Nothing) then
+    if model.showHistory || model.remix /= Nothing || (delta < 0 && model.episode == Nothing) then
         ( model, Cmd.none )
 
     else
@@ -2047,7 +2047,7 @@ episodeDecoder =
         |> D.optional "episodeNum" (D.maybe D.int) Nothing
         |> D.optional "channelTitle" (D.maybe D.string) Nothing
         |> D.optional "isShort" D.bool False
-        |> D.optional "live" (D.maybe liveStatusDecoder) Nothing
+        |> D.optional "live" (D.map liveStatusFromString D.string) Nothing
 
 
 urlDecoder : D.Decoder Url
@@ -2245,20 +2245,6 @@ rssDecoder rss itemPath itemDecoder =
         )
         (X.path [ "channel", "podcast:liveItem" ] (X.list liveItemDecoder))
         (X.path itemPath (X.list itemDecoder))
-
-
-liveStatusDecoder : D.Decoder LiveStatus
-liveStatusDecoder =
-    D.string
-        |> D.andThen
-            (\s ->
-                case liveStatusFromString s of
-                    Just status ->
-                        D.succeed status
-
-                    Nothing ->
-                        D.fail ("Expected \"pending\" or \"live\", received " ++ s)
-            )
 
 
 liveStatusFromString : String -> Maybe LiveStatus
