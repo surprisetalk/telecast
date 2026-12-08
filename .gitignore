@@ -9,3 +9,4 @@ public/elm.js
 *.dump
 /cache
 /tui/tui
+/.claude
