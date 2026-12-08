@@ -204,7 +204,12 @@ libraryCodecs =
 parseHelpers : Test
 parseHelpers =
     describe "Pure parse helpers"
-        [ test "feedResponse: only a 503 is Busy, a Busy body passes through, and any other 503 body becomes 'Server error: 503'" <|
+        [ test "displayDate: an Atom or RSS date shows as its day, and an unknown form shows as is" <|
+            \_ ->
+                [ "2026-12-03T18:30:28+00:00", "Mon, 01 Jan 2024 12:00:00 GMT", "5 Feb 2024 08:00 +0100", "2024-13-01", "yesterday" ]
+                    |> List.map Main.displayDate
+                    |> Expect.equal [ "3 Dec 2026", "1 Jan 2024", "5 Feb 2024", "2024-13-01", "yesterday" ]
+        , test "feedResponse: only a 503 is Busy, a Busy body passes through, and any other 503 body becomes 'Server error: 503'" <|
             \_ ->
                 let
                     meta code =

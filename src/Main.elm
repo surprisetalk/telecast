@@ -1380,7 +1380,7 @@ viewEpisodeCard maybeLib maybeRss episode =
 
                                   else
                                     Nothing
-                                , episode.publishedAt
+                                , Maybe.map displayDate episode.publishedAt
                                 ]
                             )
                         )
@@ -1401,6 +1401,75 @@ viewEpisodeCard maybeLib maybeRss episode =
                 ]
             ]
         ]
+
+
+{-| NOTE: Show the day as the feed states it, e.g. "3 Dec 2026", with no time and no timezone conversion. Alternative: convert to the
+viewer's timezone. Elm has no RFC 822 parser, so that needs a JS port, and it moves the day only near midnight.
+-}
+displayDate : String -> String
+displayDate raw =
+    let
+        months =
+            [ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ]
+
+        day d =
+            String.toInt d
+                |> Maybe.andThen
+                    (\n ->
+                        if n >= 1 && n <= 31 then
+                            Just (String.fromInt n)
+
+                        else
+                            Nothing
+                    )
+
+        year y =
+            if String.length y == 4 && String.toInt y /= Nothing then
+                Just y
+
+            else
+                Nothing
+
+        join d m y =
+            Maybe.map3 (\d_ m_ y_ -> d_ ++ " " ++ m_ ++ " " ++ y_) (day d) m (year y)
+
+        -- RFC 822 makes the weekday optional: "Mon, 01 Jan 2024 12:00:00 GMT" or "01 Jan 2024 12:00:00 GMT".
+        rfc822 words =
+            case words of
+                d :: m :: y :: _ ->
+                    join d (List.filter ((==) m) months |> List.head) y
+
+                _ ->
+                    Nothing
+    in
+    (case String.split "-" (String.left 10 raw) of
+        [ y, m, d ] ->
+            join d
+                (String.toInt m
+                    |> Maybe.andThen
+                        (\n ->
+                            if n >= 1 then
+                                List.head (List.drop (n - 1) months)
+
+                            else
+                                Nothing
+                        )
+                )
+                y
+
+        _ ->
+            case String.words raw of
+                w :: rest ->
+                    if String.endsWith "," w then
+                        rfc822 rest
+
+                    else
+                        rfc822 (w :: rest)
+
+                [] ->
+                    Nothing
+    )
+        |> Maybe.withDefault raw
 
 
 viewThumbInner : Maybe Url -> Html msg
