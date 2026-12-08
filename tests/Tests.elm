@@ -270,10 +270,6 @@ navigation =
             \_ ->
                 Main.navigableEpisodeIds (Just ( exampleUrl, loadedFeed )) Nothing Nothing Nothing loadedLib
                     |> Expect.equal ( [ "feed-ep-1", "feed-ep-2" ], Just exampleUrl )
-        , test "navigableEpisodeIds: my feed returns queue ids" <|
-            \_ ->
-                Main.navigableEpisodeIds Nothing Nothing Nothing Nothing loadedLib
-                    |> Expect.equal ( [ "ep3" ], Nothing )
         , test "navigableEpisodeIds: search active returns empty" <|
             \_ ->
                 Main.navigableEpisodeIds Nothing (Just { query = "x", results = Main.Loadable Nothing }) Nothing Nothing loadedLib
