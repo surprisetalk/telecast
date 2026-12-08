@@ -34,7 +34,10 @@ export function grade(m: Measurements): { name: string; score: number }[] {
   const BUSY_LIMIT = 10;
   const deploy = "ok" in m.deploy ? m.deploy.ok : null;
   const cs = [
-    { name: "/search?q=tag:featured answers 200 within 2 s.", score: "ok" in m.search ? 2000 / Math.max(m.search.ok, 1) : 0 },
+    {
+      name: `/search?q=tag:featured answers 200 within ${PROBE_MS} ms.`,
+      score: "ok" in m.search ? PROBE_MS / Math.max(m.search.ok, 1) : 0,
+    },
     { name: "A feed refreshed in the past 15 min.", score: db?.freshS != null ? 900 / Math.max(db.freshS, 1) : 0 },
     {
       name: "At most 20% of channels refreshed in the past 24h failed.",
@@ -326,23 +329,6 @@ export function atJournalCap(text: string): boolean {
   return text.split("\n").filter((l) => l !== "").length >= JOURNAL_LINES;
 }
 
-async function webJournal(since: string, until: string): Promise<string> {
-  const text = await run("journalctl", [
-    "--unit=telecast-web.service",
-    `--since=${since}`,
-    `--until=${until}`,
-    `--lines=${JOURNAL_LINES}`,
-    "--output=cat",
-    "--no-pager",
-  ]);
-  if (atJournalCap(text)) {
-    throw new Error(
-      `Expected under ${JOURNAL_LINES} telecast-web journal lines since ${since}, received more. Lower the log volume of telecast-web.`,
-    );
-  }
-  return text;
-}
-
 async function backupMtimeMs(): Promise<number | null> {
   try {
     return (await Deno.stat("nightly.dump")).mtime?.getTime() ?? null;
@@ -422,7 +408,21 @@ if (import.meta.main) {
     measured("summing cache/", () => cacheBytes(CACHE_DIRS)),
     measured("reading the last success of telecast-refresh.service", lastRefreshS),
     measured("comparing HEAD, origin/main, and telecast-web's start", deployProbe),
-    measured("reading the telecast-web journal for the past hour", async () => countBusy(await webJournal("-1h", "now"))),
+    measured("reading the telecast-web journal for the past hour", async () => {
+      const text = await run("journalctl", [
+        "--unit=telecast-web.service",
+        "--since=-1h",
+        `--lines=${JOURNAL_LINES}`,
+        "--output=cat",
+        "--no-pager",
+      ]);
+      if (atJournalCap(text)) {
+        throw new Error(
+          `Expected under ${JOURNAL_LINES} telecast-web journal lines since -1h, received more. Lower the log volume of telecast-web.`,
+        );
+      }
+      return countBusy(text);
+    }),
     measured("reading nightly.dump", async () => backupAgeS(await backupMtimeMs(), Date.now())),
     measured(
       "reading telecast-web's memory",

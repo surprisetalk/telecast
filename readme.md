@@ -43,13 +43,13 @@ prereqs: `postgresql`, `postgresql-client`, `postgresql-contrib`, `deno`, `node`
 
 `.env`: `.env.example`
 
+`jj ci` and `jj push` run `.githooks/pre-commit`. In a git-only clone, run `git config core.hooksPath .githooks` once.
+
 ```bash
-git config core.hooksPath .githooks
 npm ci
 psql $DATABASE_URL -f db.sql
 deno task serve      # http://127.0.0.1:8047
 npm run dev-client
-deno run --env-file=.env --allow-net --allow-env --allow-read --allow-sys scripts/refresh.ts
 ```
 
 ## batch scripts

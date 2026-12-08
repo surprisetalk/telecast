@@ -32,13 +32,13 @@ const healthy: Measurements = {
 const scores = (m: Measurements) => grade(m).map((c) => Math.round(c.score * 100) / 100);
 
 Deno.test("grade: healthy production passes every condition", () => {
-  assertEquals(scores(healthy), [5, 3, 1.13, 48, 10, 1, 3, 1, 5, 26, 2, 5]);
+  assertEquals(scores(healthy), [2, 3, 1.13, 48, 10, 1, 3, 1, 5, 26, 2, 5]);
 });
 
 Deno.test("grade: each failure mode scores below 1.0", () => {
   assertEquals(
     scores({
-      search: { ok: 4000 },
+      search: { ok: 1600 },
       db: { ok: { freshS: 8_488_777, refreshed: 10, failed: 5, bytes: 100e9 } },
       curate: { ok: null },
       fence: { ok: false },
@@ -70,7 +70,7 @@ Deno.test("grade: errors and empty data score 0", () => {
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
   assertEquals(scores({ ...healthy, db: { ok: { freshS: null, refreshed: 0, failed: 0, bytes: 5e9 } } }), [
-    5,
+    2,
     0,
     0,
     48,

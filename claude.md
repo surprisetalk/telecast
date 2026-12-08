@@ -91,7 +91,7 @@ a `tags text[]` column).
   survive. `search.ts` also shows `tag:featured` by recent content (not gated/ordered by the broken `quality` score, unlike other tag
   pages).
 - **Seeding** new channels: `scripts/seed.ts` mines YouTube channel links from Hacker News (Algolia API), samples a pinned GitHub dataset of
-  channel ids, indexes three archive.org collection feeds, and reads `scripts/lectures.json` (curated lecture channels, tagged `lectures`).
+  channel ids, indexes the archive.org collection feeds in `ARCHIVE_FEEDS`, and reads `scripts/lectures.json` (curated lecture channels, tagged `lectures`).
   It resolves YouTube links via `functions/_shared/youtube.ts` and inserts rows; a row that exists only gains tags. `refresh.ts` then fills
   in episodes/tags/quality.
 
