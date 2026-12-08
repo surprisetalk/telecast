@@ -136,7 +136,7 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
 Deno.test("seedChannel: a feed HTTP error or a feed over the cap is a status, not a rejection", async () => {
   await using server = Deno.serve({ port: 0, onListen: () => {} }, () => new Response("no", { status: 404 }));
   const link = `http://127.0.0.1:${server.addr.port}/feed`;
-  assertEquals(await seedChannel({} as never, link, []), { link, feed: link, status: "feed HTTP 404" });
+  assertEquals(await seedChannel({} as never, link, []), { feed: link, status: "feed HTTP 404" });
   const realFetch = globalThis.fetch;
   globalThis.fetch = () => Promise.resolve(new Response("x", { headers: { "content-length": String(MAX_FEED_MB * 1e6 + 1) } }));
   try {

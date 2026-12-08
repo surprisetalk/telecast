@@ -129,8 +129,7 @@ func (m model) Init() tea.Cmd {
 
 func (m model) fetchEpisodes(c channel, open int) tea.Cmd {
 	return func() tea.Msg {
-		// server.ts decodes the path with decodeURIComponent, which keeps "+", so a space goes as %20.
-		body, err := get(m.base + "/episodes/" + strings.ReplaceAll(url.QueryEscape(c.RSS), "+", "%20"))
+		body, err := get(m.base + "/episodes/" + url.PathEscape(c.RSS))
 		if err != nil {
 			return episodesMsg{open: open, err: err}
 		}

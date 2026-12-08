@@ -14,7 +14,7 @@ export function extractYoutubeLinks(text: string): string[] {
   const out = new Set<string>();
   for (const m of text.matchAll(YT_LINK_RE)) {
     const url = m[0]
-      .replace(/[.,)\]]+$/, "")
+      .replace(/\.+$/, "")
       .replace(/^https?:\/\/(?:www\.|m\.)?youtube\.com/i, "https://www.youtube.com");
     out.add(url);
   }
@@ -88,39 +88,39 @@ export async function seedChannel(
   sql: db.Sql | null,
   link: string,
   tags: string[],
-): Promise<{ link: string; feed?: string; status: string }> {
+): Promise<{ feed?: string; status: string }> {
   let resolved: { url: string } | { error: string };
   try {
     resolved = await resolveYoutubeFeedUrl(link, fetch);
   } catch (e) {
-    return { link, status: `resolve-threw: ${(e as Error).message}` };
+    return { status: `resolve-threw: ${(e as Error).message}` };
   }
-  if ("error" in resolved) return { link, status: `resolve-error: ${resolved.error}` };
+  if ("error" in resolved) return { status: `resolve-error: ${resolved.error}` };
   const feed = resolved.url;
-  if (!sql) return { link, feed, status: "dry-run" };
+  if (!sql) return { feed, status: "dry-run" };
 
   let text: string;
   try {
     const res = await fetch(feed, { headers: { "user-agent": "Telecasts/1.0" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!res.ok) return { link, feed, status: `feed HTTP ${res.status}` };
+    if (!res.ok) return { feed, status: `feed HTTP ${res.status}` };
     const bytes = await readCapped(res, MAX_FEED_MB * 1e6);
-    if (!bytes) return { link, feed, status: `feed-too-big: over ${MAX_FEED_MB} MB` };
+    if (!bytes) return { feed, status: `feed-too-big: over ${MAX_FEED_MB} MB` };
     text = new TextDecoder().decode(bytes);
   } catch (e) {
     const name = (e as Error).name;
     const msg = name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${feed}` : (e as Error).message;
-    return { link, feed, status: `feed-fetch: ${msg}` };
+    return { feed, status: `feed-fetch: ${msg}` };
   }
 
   let channel;
   try {
     channel = parse(text, feed);
   } catch (e) {
-    return { link, feed, status: `parse: ${(e as Error).message}` };
+    return { feed, status: `parse: ${(e as Error).message}` };
   }
-  if (!channel.title) return { link, feed, status: "no-title-skip" };
+  if (!channel.title) return { feed, status: "no-title-skip" };
   if (!channel.website) {
-    return { link, feed, status: "no-link-skip" };
+    return { feed, status: "no-link-skip" };
   }
 
   const merged = [...new Set([...(channel.tags ?? []), ...tags])];
@@ -135,9 +135,9 @@ export async function seedChannel(
         where not coalesce(channel.tags, '{}') @> excluded.tags
       returning xmax = 0 as inserted
     `;
-    return { link, feed, status: rows[0]?.inserted ? "inserted" : "exists" };
+    return { feed, status: rows[0]?.inserted ? "inserted" : "exists" };
   } catch (e) {
-    return { link, feed, status: `insert-error: ${(e as Error).message}` };
+    return { feed, status: `insert-error: ${(e as Error).message}` };
   }
 }
 
@@ -207,7 +207,7 @@ async function main() {
     const r = await seedChannel(sql, link, lectures.has(link) ? ["lectures"] : []);
     const k = r.status.split(":")[0]!;
     tally[k] = (tally[k] ?? 0) + 1;
-    console.log(`  [${r.status}] ${r.link}${r.feed && r.feed !== r.link ? ` → ${r.feed}` : ""}`);
+    console.log(`  [${r.status}] ${link}${r.feed && r.feed !== link ? ` → ${r.feed}` : ""}`);
   });
 
   console.log(`\nDone: ${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(", ")}`);

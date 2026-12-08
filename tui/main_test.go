@@ -72,7 +72,7 @@ func TestBrowseAndPlay(t *testing.T) {
 	if got := m.(model).err; got != nil {
 		t.Fatalf("expected no error, received %v", got)
 	}
-	if want := "/episodes/https%3A%2F%2Ftwo.test%2Fa%20b.xml"; feedPath != want {
+	if want := "/episodes/https:%2F%2Ftwo.test%2Fa%20b.xml"; feedPath != want {
 		t.Fatalf("expected feed path %s, received %s", want, feedPath)
 	}
 	args, err := os.ReadFile(record)
