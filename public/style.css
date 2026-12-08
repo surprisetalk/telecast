@@ -534,7 +534,8 @@ button.card-action {
   color: #fff;
 }
 
-.empty-state a {
+.empty-state a,
+#remix-error a {
   color: #fff;
   text-decoration: underline;
 }

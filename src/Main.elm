@@ -1022,7 +1022,7 @@ view model =
                 , div [ class "cols header-actions" ]
                     [ a [ href "/?tag=saved", class "header-action" ] [ text "My Channels" ]
                     , model.search
-                        |> Maybe.map (\_ -> a [ href "/", class "header-action" ] [ text "✕" ])
+                        |> Maybe.map (\_ -> a [ href "/", class "header-action" ] [ text "Close" ])
                         |> Maybe.withDefault (a [ href "/?q=", class "header-action" ] [ text "Search" ])
                     ]
                 ]
@@ -1034,9 +1034,9 @@ view model =
                     div [ class "rows", id "player-section" ]
                         [ if model.playerError == Just episode.id then
                             div [ class "player-error" ]
-                                [ div [] [ text "Couldn't play this file." ]
+                                [ text "Couldn't play this file."
                                 , div [ class "cols" ]
-                                    [ button [ class "error-retry", onClick PlayerRetrying ] [ text "retry" ]
+                                    [ button [ onClick PlayerRetrying ] [ text "retry" ]
                                     , a [ href (Url.toString episode.src), A.target "_blank", A.rel "noopener" ]
                                         [ text "open source" ]
                                     ]
@@ -1149,14 +1149,7 @@ viewBody model =
                                     [ viewThumbInner (channelThumbWithFallback feed.channel.thumb feed.episodes) ]
                                 , div [ class "rows channel-header-info" ]
                                     [ h1 [] [ text feed.channel.title ]
-                                    , div [ class "channel-header-meta" ]
-                                        (List.filterMap identity
-                                            [ feed.channel.author |> Maybe.map (\a -> span [] [ text a ])
-                                            , channelEpisodeCount feed.channel.episodeCount feed.episodes
-                                                |> Maybe.map (\c -> span [] [ text (String.fromInt c ++ " episodes") ])
-                                            ]
-                                            |> List.intersperse (span [] [ text " · " ])
-                                        )
+                                    , div [ class "channel-header-meta" ] [ text (String.join " · " (List.filterMap identity [ feed.channel.author, channelEpisodeCount feed.channel.episodeCount feed.episodes |> Maybe.map (\c -> String.fromInt c ++ " episodes") ])) ]
                                     ]
                                 , case model.library of
                                     Ok lib ->
@@ -1398,10 +1391,10 @@ viewEpisodeCard maybeLib maybeRss episode =
                             text ""
 
                         else if Dict.member episode.id lib.queue then
-                            button [ class "card-action active", onClick (EpisodeWatched episode.id), title "Mark as watched" ] [ text "✓" ]
+                            button [ class "card-action active", onClick (EpisodeWatched episode.id), title "Mark as watched", A.attribute "aria-label" "Mark as watched" ] [ text "✓" ]
 
                         else
-                            button [ class "card-action", onClick (EpisodeQueued episode), title "Add to queue" ] [ text "＋" ]
+                            button [ class "card-action", onClick (EpisodeQueued episode), title "Add to queue", A.attribute "aria-label" "Add to queue" ] [ text "＋" ]
 
                     Nothing ->
                         text ""
@@ -1479,10 +1472,10 @@ viewChannelCard maybeLib channel =
 
                     Just lib ->
                         if Dict.member rss lib.channels then
-                            button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe" ] [ text "✓" ]
+                            button [ class "card-action active", onClick (ChannelUnsubscribing rss), title "Unsubscribe", A.attribute "aria-label" "Unsubscribe" ] [ text "✓" ]
 
                         else
-                            button [ class "card-action", onClick (ChannelSubscribing channel), title "Subscribe" ] [ text "＋" ]
+                            button [ class "card-action", onClick (ChannelSubscribing channel), title "Subscribe", A.attribute "aria-label" "Subscribe" ] [ text "＋" ]
                 , a [ href ("/" ++ Url.percentEncode rss), class "channel-title" ] [ text channel.title ]
                 ]
             , case channel.author of
