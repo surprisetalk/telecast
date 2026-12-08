@@ -12,6 +12,11 @@ Deno.test("parseCuration: non-object JSON names the file, expected shape, and re
   }
 });
 
+Deno.test("parseCuration: a JSON syntax error names the file and the fix", () => {
+  assertThrows(() => parseCuration(`{"priority": [}`), Error, "curation.json: expected valid JSON, received a parse error: ");
+  assertThrows(() => parseCuration(`{"priority": [}`), Error, ". Fix the syntax in scripts/curation.json.");
+});
+
 Deno.test("selectFeatured: priority id with no channel row throws naming the id", () => {
   assertThrows(
     () => selectFeatured({ priority: ["UCdead", "UClive"] }, new Set(["UClive"])),

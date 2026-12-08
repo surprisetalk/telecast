@@ -8,8 +8,6 @@ const FETCH_TIMEOUT_MS = 15_000;
 const CONCURRENCY = 10;
 const LIMIT = 300;
 
-// --- Pure extraction (unit-tested) --------------------------------------------
-
 const YT_LINK_RE = /https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:channel\/UC[\w-]+|@[\w.-]+|c\/[\w%.-]+|user\/[\w-]+)/gi;
 
 export function extractYoutubeLinks(text: string): string[] {
@@ -72,8 +70,6 @@ const ARCHIVE_FEEDS = [
   "https://archive.org/services/collection-rss.php?collection=ucberkeley-webcast",
 ];
 
-// --- Source adapters (network) ------------------------------------------------
-
 async function fromHackerNews(): Promise<string[]> {
   const url = `https://hn.algolia.com/api/v1/search?query=youtube.com&tags=(story,comment)&hitsPerPage=1000`;
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -96,8 +92,6 @@ export async function fromGithub(fetcher: typeof fetch): Promise<string[]> {
   }
   return all.slice(0, GITHUB_PER_RUN);
 }
-
-// --- Seeding ------------------------------------------------------------------
 
 export async function seedChannel(
   sql: db.Sql | null,
@@ -122,7 +116,11 @@ export async function seedChannel(
     if (!bytes) return { link, feed, status: `feed-too-big: over ${MAX_FEED_MB} MB` };
     text = new TextDecoder().decode(bytes);
   } catch (e) {
-    return { link, feed, status: `feed-fetch: ${(e as Error).message}` };
+    const name = (e as Error).name;
+    const msg = name === "AbortError" || name === "TimeoutError"
+      ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${feed}`
+      : (e as Error).message;
+    return { link, feed, status: `feed-fetch: ${msg}` };
   }
 
   let channel;
@@ -153,8 +151,6 @@ export async function seedChannel(
     return { link, feed, channelId: channel.channel_id, status: `insert-error: ${(e as Error).message}` };
   }
 }
-
-// --- CLI ----------------------------------------------------------------------
 
 export async function gather(sources: [string, () => Promise<string[]>][]): Promise<string[]> {
   const links: string[] = [];

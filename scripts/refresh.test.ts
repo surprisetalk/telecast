@@ -32,7 +32,7 @@ Deno.test("refreshChannels", async (t) => {
   const state = async (id: string) =>
     (await pg.sql`select last_error_at, last_error, consecutive_errors, last_success_at from channel where channel_id = ${id}`)[0]!;
 
-  await t.step("a blocked host does not mark its channels as failed", async () => {
+  await t.step("a blocked host does not mark its channels as failed, but still marks parse errors", async () => {
     const yt = ytRows(20);
     const rows = await seedRows([...yt, { id: "good", rss: "https://good.example.org/feed" }, {
       id: "dead",
@@ -42,7 +42,9 @@ Deno.test("refreshChannels", async (t) => {
     await refreshChannels(
       pg.sql,
       fakeFetch((url) =>
-        url.includes("youtube.com")
+        url === yt[0]!.rss
+          ? new Response("<not-a-feed/>")
+          : url.includes("youtube.com")
           ? new Response("no", { status: Number(url.at(-1)) % 4 === 0 ? 500 : 404 })
           : url.includes("good.")
           ? new Response(RSS)
@@ -50,10 +52,13 @@ Deno.test("refreshChannels", async (t) => {
       ),
       rows,
     );
-    for (const r of yt) {
+    for (const r of yt.slice(1)) {
       const s = await state(r.id);
       assertEquals([s.last_error_at, s.consecutive_errors], [null, 0], r.id);
     }
+    // 19 of 20 HTTP errors still marks the host as blocked, and a parse error is never an HTTP error.
+    const p = await state("yt0");
+    assertEquals([p.consecutive_errors, String(p.last_error).startsWith("HTTP ")], [1, false]);
     assertEquals((await state("dead")).last_error, "HTTP 404");
     const moved = await pg.sql`select channel_id from channel where updated_at > ${before} and channel_id like 'yt%'`;
     assertEquals(moved.length, 20, "skipped rows move to the back of the queue");
@@ -67,18 +72,6 @@ Deno.test("refreshChannels", async (t) => {
     await refreshChannels(pg.sql, fakeFetch((url) => bad.has(url) ? new Response("no", { status: 404 }) : new Response(RSS)), rows);
     const failed = await pg.sql`select channel_id from channel where last_error_at is not null order by channel_id`;
     assertEquals(failed.map((r) => r.channel_id), ["yt0", "yt1", "yt2", "yt3", "yt4"]);
-  });
-
-  await t.step("a blocked host still marks parse errors", async () => {
-    const yt = ytRows(20);
-    const rows = await seedRows(yt);
-    await refreshChannels(
-      pg.sql,
-      fakeFetch((url) => url.endsWith("0000") || url.endsWith("1") ? new Response("<not-a-feed/>") : new Response("no", { status: 500 })),
-      rows,
-    );
-    const failed = await pg.sql`select channel_id, last_error from channel where last_error_at is not null`;
-    assertEquals(failed.length > 0 && failed.every((r) => !String(r.last_error).startsWith("HTTP ")), true);
   });
 
   await t.step("429 never marks a channel", async () => {

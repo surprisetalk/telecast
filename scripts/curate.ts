@@ -15,7 +15,14 @@ export function selectFeatured(c: Curation, known: Set<string>): string[] {
 }
 
 export function parseCuration(text: string): Curation {
-  const raw = JSON.parse(text);
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    throw new Error(
+      `curation.json: expected valid JSON, received a parse error: ${(e as Error).message}. Fix the syntax in scripts/curation.json.`,
+    );
+  }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error(
       `curation.json: expected an object {"priority": [...]}, got ${text}. Make curation.json a JSON object with one key, "priority".`,

@@ -282,7 +282,7 @@ type Failure = { channel: Due; msg: string; http: boolean };
 
 export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channels: readonly Due[]): Promise<void> {
   const total = channels.length;
-  let completed = 0;
+  let started = 0;
   let succeeded = 0;
   const failures: Failure[] = [];
   const hosts = new Map<string, { fetches: number; httpErrors: number }>();
@@ -291,7 +291,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
 
   // Only fetch and parse errors are caught here. A database error or a bug rejects the pool, and the run exits nonzero.
   await pool(channels, CONCURRENCY, async (channel) => {
-    const index = ++completed;
+    const index = ++started;
     const shortUrl = channel.rss.replace(/^https?:\/\//, "").slice(0, 50);
     const host = hostOf(channel);
     const counts = hosts.get(host) ?? { fetches: 0, httpErrors: 0 };
