@@ -95,17 +95,21 @@ func chs(titles ...string) channelsMsg {
 	return m
 }
 
+// A late answer for a feed the user left must not touch the screen they are on: not on the channel list, not in another feed.
 func TestStaleFeed(t *testing.T) {
 	var tm tea.Model = model{base: "x"}
 	tm, _ = tm.Update(chs("a", "b"))
 	tm, _ = tm.Update(key("enter")) // open a
 	tm, _ = tm.Update(key("esc"))
+	tm, _ = tm.Update(episodesMsg{rss: "a", err: errors.New("boom")})
+	if got := tm.(model).err; got != nil {
+		t.Fatalf("expected no error from stale feed a on the channel list, received %v", got)
+	}
 	tm, _ = tm.Update(key("j"))
 	tm, _ = tm.Update(key("enter")) // open b
-	// a's late answer must not replace b's list.
-	tm, _ = tm.Update(episodesMsg{rss: "a", eps: []episode{{"from a", "https://a.test/x"}}})
-	if got := len(tm.(model).episodes); got != 0 {
-		t.Fatalf("expected no episodes from stale feed a while b loads, received %d", got)
+	tm, _ = tm.Update(episodesMsg{rss: "a", eps: []episode{{"from a", "https://a.test/x"}}, err: errors.New("boom")})
+	if got := tm.(model); len(got.episodes) != 0 || got.err != nil {
+		t.Fatalf("expected no episodes and no error from stale feed a while b loads, received %d episodes and error %v", len(got.episodes), got.err)
 	}
 }
 
@@ -143,18 +147,6 @@ func TestDecodeChannels(t *testing.T) {
 	v := tm.View()
 	if got := tm.(model).channels; !reflect.DeepEqual(got, []channel{{"ok", "https://a.test/f"}}) || !strings.Contains(v, "3 items failed to decode") || strings.Contains(v, "\x1b") {
 		t.Fatalf("expected one channel and a 3-failure line, received %+v\n%q", got, v)
-	}
-}
-
-// A failed fetch for a feed the user left must not show an error on the screen they are on.
-func TestStaleFeedErrorDropped(t *testing.T) {
-	var tm tea.Model = model{base: "x"}
-	tm, _ = tm.Update(chs("a"))
-	tm, _ = tm.Update(key("enter"))
-	tm, _ = tm.Update(key("esc"))
-	tm, _ = tm.Update(episodesMsg{rss: "a", err: errors.New("boom")})
-	if got := tm.(model).err; got != nil {
-		t.Fatalf("expected no error after leaving feed a, received %v", got)
 	}
 }
 
@@ -205,8 +197,9 @@ func TestViewScrollsToCursor(t *testing.T) {
 			tm, _ = tm.Update(key("j"))
 		}
 		v := tm.View()
-		if n := strings.Count(v, "\n"); n > c.height || !strings.Contains(v, "> ch30\n") {
-			t.Fatalf("expected at most %d lines with cursor row ch30, received %d lines:\n%s", c.height, n, v)
+		// bubbletea splits the view on "\n" and drops the top lines past the height, so a trailing "\n" counts as a line.
+		if n := len(strings.Split(v, "\n")); n > c.height || !strings.HasPrefix(v, "telecast: featured\n") || !strings.Contains(v, "> ch30\n") {
+			t.Fatalf("expected at most %d lines with title and cursor row ch30, received %d lines:\n%s", c.height, n, v)
 		}
 	}
 }

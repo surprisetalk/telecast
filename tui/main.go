@@ -268,7 +268,7 @@ func (m model) View() string {
 			return r
 		}, m.err.Error()) + "\n")
 	}
-	b.WriteString("\nenter play/open, esc back, q quit\n")
+	b.WriteString("\nenter play/open, esc back, q quit")
 	return b.String()
 }
 
