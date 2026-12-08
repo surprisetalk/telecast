@@ -189,6 +189,7 @@ Deno.test("refreshChannels", async (t) => {
       okFloat: item("<itunes:duration>1.5</itunes:duration>"),
       okLong: item(`<description>${Array.from({ length: 200_000 }, (_, i) => "w" + i.toString(36) + "x").join(" ")}</description>`),
       okArray: item("<itunes:explicit>yes</itunes:explicit><itunes:explicit>no</itunes:explicit>"),
+      okProtoLanguage: RSS.replace("</title><link>", "</title><language>constructor</language><link>"),
       good: RSS,
     };
     const rows = await seedRows([...Object.keys(bad), ...Object.keys(ok)].map((id) => ({ id, rss: `https://h.example.org/${id}` })));
@@ -201,6 +202,8 @@ Deno.test("refreshChannels", async (t) => {
     for (const id of Object.keys(ok)) assertEquals((await state(id)).last_success_at !== null, true, id);
     assertEquals((await pg.sql`select duration_seconds from episode where channel_id = 'okFloat'`)[0]!.duration_seconds, 2);
     assertEquals((await pg.sql`select explicit from episode where channel_id = 'okArray'`)[0]!.explicit, true);
+    // A language that names an Object.prototype key, like "constructor", is no language tag.
+    assertEquals((await pg.sql`select tags from channel where channel_id = 'okProtoLanguage'`)[0]!.tags, ["audio"]);
   });
 
   await t.step("a database error rejects the run", async () => {

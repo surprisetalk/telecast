@@ -261,7 +261,10 @@ function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
   else if (episodes.some((e) => e.src_type?.startsWith("audio/"))) tags.push("audio");
 
   const lang = channelInfo.language;
-  const langTag = (lang ? LANGUAGE_MAP[lang.split("-")[0]!.toLowerCase()] : undefined) ?? detectLanguageFromText(episodes);
+  const base = lang?.split("-")[0]?.toLowerCase();
+  // Object.hasOwn: a plain-object lookup of "constructor" returns Object.prototype.constructor.
+  const langTag = (base !== undefined && Object.hasOwn(LANGUAGE_MAP, base) ? LANGUAGE_MAP[base] : undefined) ??
+    detectLanguageFromText(episodes);
   if (langTag) tags.push(langTag);
 
   if (channelInfo.explicit === true) tags.push("explicit");

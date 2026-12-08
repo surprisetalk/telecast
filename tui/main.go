@@ -94,7 +94,7 @@ func get(u string) ([]byte, error) {
 	// Read one byte past the cap, so a body over the cap fails instead of truncating into a vague JSON error.
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("expected the body of %s, received %w", u, err)
+		return nil, fmt.Errorf("expected the body of %s, received %w. Check the network.", u, err)
 	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("expected status 200 from %s, received %d: %.200s", u, res.StatusCode, body)

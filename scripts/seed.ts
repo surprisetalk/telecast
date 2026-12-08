@@ -62,7 +62,7 @@ export function linksFromGithubCsv(csv: string): string[] {
   );
 }
 
-// Index feeds, not files: seed adds one channel per collection, and refresh reads the newest 50 items.
+// Index feeds, not files: seed adds one channel per collection, and refresh reads its newest items.
 // Fixed list: old-time radio, public-domain film, and Berkeley lecture webcasts.
 const ARCHIVE_FEEDS = [
   "https://archive.org/services/collection-rss.php?collection=oldtimeradio",
