@@ -244,7 +244,7 @@ Deno.test("sanitizeText", () => {
     { name: "symbols", input: "&hellip;&copy;&reg;&trade;", expected: "…©®™" },
     { name: "numeric and hex entities", input: "&#123;&#x41;", expected: "{A" },
     { name: "names without semicolon stay literal", input: "?a=1&section=2&para=1&copy 2020", expected: "?a=1&section=2&para=1&copy 2020" },
-    { name: "CDATA-shaped object", input: { "#text": "hello from CDATA" }, expected: "hello from CDATA" },
+    { name: "text of an element with attributes", input: { "#text": "hello from CDATA" }, expected: "hello from CDATA" },
     { name: "first element of array", input: ["one", "two"], expected: "one" },
     { name: "collapses whitespace", input: "  a\t\tb\n\nc  ", expected: "a b c" },
     { name: "null", input: null, expected: null },

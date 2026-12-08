@@ -154,7 +154,7 @@ export function httpsUrl(url: unknown): string | null {
 }
 
 export function sanitizeText(raw: unknown): string | null {
-  // fast-xml-parser returns an array for a repeated tag, and keeps CDATA, or the text of an element with attributes, under "#text".
+  // fast-xml-parser returns an array for a repeated tag, and keeps the text of an element with attributes under "#text".
   const node = Array.isArray(raw) ? raw[0] : raw;
   const value = typeof node === "object" && node !== null ? get(node, "#text") : node;
   if (value === undefined || value === null) return null;
@@ -315,33 +315,6 @@ function generateChannelId(url: unknown): string {
   return u ? u.hostname + u.pathname : btoa(encodeURIComponent(String(url))).slice(0, 32);
 }
 
-// refresh records a throw as a failed channel. The old parser threw for a <channel> that is missing or holds only text, so such a
-// feed fails and does not refresh a channel with nothing.
-function channelOf(xml: unknown, root: "rss" | "RDF"): unknown {
-  const channel = get(xml, root, "channel");
-  if (typeof channel !== "object") {
-    throw new Error(
-      `Expected <${root}> to have a <channel> element, received ${
-        channel === undefined ? "none" : JSON.stringify(channel)?.slice(0, 80)
-      }. The feed is malformed: report it to the publisher.`,
-    );
-  }
-  return channel;
-}
-
-// The result goes to httpsUrl unnarrowed, so an image that is not text fails the feed.
-function findThumbnail(channel: unknown): unknown {
-  return get(list(get(channel, "image"))[0], "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
-    get(list(get(channel, "media:thumbnail"))[0], "@_url") || null;
-}
-
-// An RSS channel can carry an Atom <link rel="self"> in the default namespace beside its page <link>. As in the Atom branch, the
-// page link wins, and among page links the first wins. A lone <link> passes as is, so its channel_id stays the same.
-function pageLink(channel: unknown): unknown {
-  const links = get(channel, "link");
-  return Array.isArray(links) ? links.find((l) => typeof l === "string") ?? links[0] : links;
-}
-
 export function parse(xmlText: string, sourceUrl: string): Channel {
   return fit(channel(xmlText, sourceUrl), channelChecks, "channel");
 }
@@ -400,8 +373,20 @@ function channel(xmlText: string, sourceUrl: string): Channel {
 
   const root = get(xml, "rss") ? "rss" : get(xml, "RDF") ? "RDF" : undefined;
   if (root) {
-    const channel = channelOf(xml, root);
-    const rawLink = pageLink(channel);
+    const channel = get(xml, root, "channel");
+    // refresh records a throw as a failed channel. The old parser threw for a <channel> that is missing or holds only text, so such a
+    // feed fails and does not refresh a channel with nothing.
+    if (typeof channel !== "object") {
+      throw new Error(
+        `Expected <${root}> to have a <channel> element, received ${
+          channel === undefined ? "none" : JSON.stringify(channel)?.slice(0, 80)
+        }. The feed is malformed: report it to the publisher.`,
+      );
+    }
+    // An RSS channel can carry an Atom <link rel="self"> in the default namespace beside its page <link>. As in the Atom branch, the
+    // page link wins, and among page links the first wins. A lone <link> passes as is, so its channel_id stays the same.
+    const links = get(channel, "link");
+    const rawLink = Array.isArray(links) ? links.find((l) => typeof l === "string") ?? links[0] : links;
     // httpsUrl runs before generateChannelId, because it throws for a link that is not text.
     const link = httpsUrl(rawLink);
     const rdf = root === "RDF";
@@ -410,7 +395,11 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       rss,
       title: sanitizeText(get(channel, "title")),
       description: sanitizeText(get(channel, "description")),
-      thumb: httpsUrl(findThumbnail(channel)),
+      // The value goes to httpsUrl unnarrowed, so an image that is not text fails the feed.
+      thumb: httpsUrl(
+        get(list(get(channel, "image"))[0], "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
+          get(list(get(channel, "media:thumbnail"))[0], "@_url") || null,
+      ),
       updated_at: new Date(),
       author: sanitizeText(get(channel, rdf ? "dc:creator" : "itunes:author")),
       language: sanitizeText(get(channel, rdf ? "dc:language" : "language")),
