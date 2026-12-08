@@ -169,7 +169,6 @@ Deno.test("refreshChannels", async (t) => {
     const nul = "\u0000";
     const bad: Record<string, [string, string]> = {
       durationTooBig: [item("<itunes:duration>99999999999</itunes:duration>"), "duration_seconds"],
-      durationInfinity: [item("<itunes:duration>Infinity</itunes:duration>"), "duration_seconds"],
       seasonTooBig: [item("<itunes:season>99999999999</itunes:season>"), "season"],
       episodeTooBig: [item("<itunes:episode>3000000000</itunes:episode>"), "episode"],
       sizeTooBig: [
@@ -187,6 +186,7 @@ Deno.test("refreshChannels", async (t) => {
     };
     const ok: Record<string, string> = {
       okFloat: item("<itunes:duration>1.5</itunes:duration>"),
+      okInfinity: item("<itunes:duration>Infinity</itunes:duration>"),
       okLong: item(`<description>${Array.from({ length: 200_000 }, (_, i) => "w" + i.toString(36) + "x").join(" ")}</description>`),
       okArray: item("<itunes:explicit>yes</itunes:explicit><itunes:explicit>no</itunes:explicit>"),
       okProtoLanguage: RSS.replace("</title><link>", "</title><language>constructor</language><link>"),
@@ -201,6 +201,7 @@ Deno.test("refreshChannels", async (t) => {
     }
     for (const id of Object.keys(ok)) assertEquals((await state(id)).last_success_at !== null, true, id);
     assertEquals((await pg.sql`select duration_seconds from episode where channel_id = 'okFloat'`)[0]!.duration_seconds, 2);
+    assertEquals((await pg.sql`select duration_seconds from episode where channel_id = 'okInfinity'`)[0]!.duration_seconds, null);
     assertEquals((await pg.sql`select explicit from episode where channel_id = 'okArray'`)[0]!.explicit, true);
     // A language that names an Object.prototype key, like "constructor", is no language tag.
     assertEquals((await pg.sql`select tags from channel where channel_id = 'okProtoLanguage'`)[0]!.tags, ["audio"]);

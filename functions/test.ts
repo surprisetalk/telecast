@@ -264,6 +264,9 @@ Deno.test("parseDuration", () => {
     { name: "HH:MM:SS", input: "01:02:03", expected: 3723 },
     { name: "MM:SS", input: "45:30", expected: 2730 },
     { name: "seconds only", input: "90", expected: 90 },
+    { name: "negative", input: "-5", expected: null },
+    { name: "blank part", input: "1::3", expected: null },
+    { name: "infinite", input: "1e400", expected: null },
     { name: "garbage", input: "garbage", expected: null },
     { name: "non-numeric part", input: "1:XX:3", expected: null },
     { name: "4 parts (adversarial)", input: "1:2:3:4", expected: null },
@@ -320,6 +323,14 @@ Deno.test("generateEpisodeId", () => {
   const rows: { name: string; input: object; other: object; equal: boolean }[] = [
     { name: "different guids differ", input: { guid: "one" }, other: { guid: "two" }, equal: false },
     { name: "guid preferred over id and link", input: { guid: "g" }, other: { guid: "g", id: "i", link: "l" }, equal: true },
+    {
+      name: "enclosure url is the fallback key",
+      input: { enclosure: { "@_url": "https://a/1.mp3" } },
+      other: { enclosure: { "@_url": "https://a/2.mp3" } },
+      equal: false,
+    },
+    // Stored episodes of an item with repeated guids carry the hash of the whole array, so it stays the key.
+    { name: "repeated guids are the key", input: { guid: ["a", "b"], link: "l" }, other: { guid: ["a", "c"], link: "l" }, equal: false },
   ];
   for (const { name, input, other, equal } of rows) {
     assertEquals(generateEpisodeId(input) === generateEpisodeId(other), equal, name);
@@ -453,6 +464,7 @@ Deno.test("parse: a channel with two <link>s takes the page link and keeps the o
     ["rss, two text links", `<rss><channel><link>${page}</link><link>https://b.example/</link></channel></rss>`],
     ["rss, atom self link first", `<rss><channel>${self}<link>${page}</link></channel></rss>`],
     ["rdf, two text links", `<RDF><channel><link>${page}</link><link>https://b.example/</link></channel></RDF>`],
+    ["atom, self link first, then a link with no rel", `<feed>${self}<link href="${page}"/></feed>`],
   ];
   for (const [name, xml] of rows) {
     const c = parse(xml, "https://feed.example.com/");
@@ -721,13 +733,14 @@ dbTest("handleRssProxy: a second fetch updates description and thumb and keeps t
 dbTest("handleRssProxy: a 404, a fetch rejection, or a timeout returns 500 naming the URL and the cause", async () => {
   const url = "https://dead.example.com/feed.xml";
   const rows: [string, MockFetchRoute, string][] = [
-    ["404", new Response("not found", { status: 404, statusText: "Not Found" }), "404"],
+    ["404, unreadable body", () => new Response(stalledBody().body, { status: 404, statusText: "Not Found" }), "HTTP 404 Not Found"],
     ["rejection", () => {
       throw new TypeError("DNS lookup failed");
     }, "DNS lookup failed"],
     ["timeout", () => {
       throw new DOMException("signal timed out", "TimeoutError");
     }, `Timed out after 15000 ms fetching ${url}`],
+    ["body timeout", () => stalledBody(), `Timed out after 15000 ms fetching ${url}`],
   ];
   for (const [name, route, cause] of rows) {
     const res = await handleRssProxy({ sql: pg.sql, cache: await tempCache(), fetcher: mockFetch({ [url]: route }) }, { rssUrl: url });
@@ -841,7 +854,7 @@ const stalledBody = (headers: HeadersInit = {}) =>
     { headers },
   );
 
-dbTest("handleRssProxy: body timeout after headers serves stale, else 500 naming URL and timeout", async () => {
+dbTest("handleRssProxy: body timeout after headers serves stale", async () => {
   const url = "https://example.com/feed.xml";
   const oldXml = `<?xml version="1.0"?><rss><channel><title>old</title></channel></rss>`;
   const cache = await tempCache();
@@ -850,17 +863,6 @@ dbTest("handleRssProxy: body timeout after headers serves stale, else 500 naming
   const fetcher = mockFetch({ [url]: () => stalledBody() });
   const stale = await handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url });
   assertEquals(await stale.text(), oldXml);
-  const res = await handleRssProxy({ sql: pg.sql, cache: await tempCache(), fetcher }, { rssUrl: url });
-  assertEquals(res.status, 500);
-  assertStringIncludes(await res.text(), `Timed out after 15000 ms fetching ${url}`);
-});
-
-dbTest("handleRssProxy: non-ok upstream with an unreadable body still reports the HTTP status", async () => {
-  const url = "https://example.com/gone.xml";
-  const fetcher = mockFetch({ [url]: () => new Response(stalledBody().body, { status: 404, statusText: "Not Found" }) });
-  const res = await handleRssProxy({ sql: pg.sql, cache: await tempCache(), fetcher }, { rssUrl: url });
-  assertEquals(res.status, 500);
-  assertStringIncludes(await res.text(), "HTTP 404 Not Found");
 });
 
 dbTest("handleRssProxy: error body shows both raw and resolved URL on non-feed response", async () => {
@@ -1035,7 +1037,11 @@ Deno.test("sweep: a directory in a cache dir throws naming it", async () => {
 Deno.test("handleThumbProxy: a non-2xx, a non-image, a fetch rejection, or a timeout → fallback SVG + logs URL and cause", async () => {
   const thumbUrl = "https://example.com/broken.jpg";
   const rows: [string, MockFetchRoute, string][] = [
-    ["non-2xx", new Response("", { status: 503, statusText: "Service Unavailable" }), "503"],
+    [
+      "non-2xx, unreadable body",
+      () => new Response(stalledBody().body, { status: 404, statusText: "Not Found" }),
+      "upstream 404 Not Found",
+    ],
     ["non-image", new Response("<html/>", { status: 200, headers: { "content-type": "text/html" } }), "text/html"],
     ["rejection", () => {
       throw new TypeError("DNS lookup failed");
@@ -1043,12 +1049,12 @@ Deno.test("handleThumbProxy: a non-2xx, a non-image, a fetch rejection, or a tim
     ["timeout", () => {
       throw new DOMException("signal timed out", "TimeoutError");
     }, `Timed out after 10000 ms fetching ${thumbUrl}`],
+    ["body timeout", () => stalledBody({ "content-type": "image/jpeg" }), `Timed out after 10000 ms fetching ${thumbUrl}`],
   ];
   for (const [name, route, cause] of rows) {
-    const { result: res, logs } = await captureConsoleError(async () =>
-      handleThumbProxy({ cache: await tempCache(), fetcher: mockFetch({ [thumbUrl]: route }), reservePixels: () => Promise.resolve() }, {
-        thumbUrl,
-      })
+    const cache = await tempCache();
+    const { result: res, logs } = await captureConsoleError(() =>
+      handleThumbProxy({ cache, fetcher: mockFetch({ [thumbUrl]: route }), reservePixels: () => Promise.resolve() }, { thumbUrl })
     );
     assertEquals(res.headers.get("content-type"), "image/svg+xml", name);
     assertEquals(logs.length, 1, `${name}: ${JSON.stringify(logs)}`);
@@ -1056,29 +1062,6 @@ Deno.test("handleThumbProxy: a non-2xx, a non-image, a fetch rejection, or a tim
       logs[0]!.includes(thumbUrl) && logs[0]!.includes(cause),
       `${name}: expected the URL and ${JSON.stringify(cause)}, received ${logs[0]}`,
     );
+    assertEquals(await Array.fromAsync(Deno.readDir(cache.dir)), [], name);
   }
-});
-
-Deno.test("handleThumbProxy: body timeout after headers → fallback SVG + logs URL and timeout in ms", async () => {
-  const cache = await tempCache();
-  const thumbUrl = "https://example.com/stall.jpg";
-  const fetcher = mockFetch({ [thumbUrl]: () => stalledBody({ "content-type": "image/jpeg" }) });
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs.length, 1);
-  assertStringIncludes(logs[0]!, `Timed out after 10000 ms fetching ${thumbUrl}`);
-  assertEquals(await Array.fromAsync(Deno.readDir(cache.dir)), []);
-});
-
-Deno.test("handleThumbProxy: non-ok upstream with an unreadable body logs the HTTP status", async () => {
-  const thumbUrl = "https://example.com/gone.jpg";
-  const fetcher = mockFetch({ [thumbUrl]: () => new Response(stalledBody().body, { status: 404, statusText: "Not Found" }) });
-  const cache = await tempCache();
-  const { result: res, logs } = await captureConsoleError(() =>
-    handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl })
-  );
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(logs, [`thumb proxy: upstream 404 Not Found for ${JSON.stringify(thumbUrl)}`]);
 });

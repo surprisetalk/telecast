@@ -185,8 +185,9 @@ export function parseDuration(raw: unknown): number | null {
   if (!raw) return null;
   const str = extractText(raw);
 
-  const parts = str.split(":").map(Number);
-  if (parts.some(isNaN)) return null;
+  // Number("") is 0, so a blank part would read as zero.
+  const parts = str.split(":").map((p) => (p.trim() ? Number(p) : NaN));
+  if (parts.some((p) => !Number.isFinite(p) || p < 0)) return null;
 
   const [a = 0, b = 0, c = 0] = parts;
   // The column is integer, and a feed may say "1.5".
@@ -221,10 +222,13 @@ export function parseDate(raw: unknown): Date | null {
 const TEXT_ITEM_KEY = "function link() { [native code] }";
 
 export function generateEpisodeId(item: unknown): string {
+  const guid = get(item, "guid");
+  // An attribute-only guid is no key. Repeated guids stay one: stored episodes carry the hash of the whole array.
   const raw = typeof item === "string"
     ? TEXT_ITEM_KEY
-    : get(item, "guid", "#text") || get(item, "guid") || get(item, "id") || get(item, "link", "@_href") || get(item, "link") ||
-      "";
+    : get(guid, "#text") || (Array.isArray(guid) ? guid : str(guid)) || get(item, "id") || get(item, "link", "@_href") ||
+      get(item, "link") ||
+      get(list(get(item, "enclosure"))[0], "@_url") || "";
   const key = typeof raw === "object" ? JSON.stringify(raw) : String(raw);
 
   let hash = 0;
@@ -375,7 +379,8 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       throw new Error("Expected <feed> to have a <link>, received none. The feed is malformed: report it to the publisher.");
     }
     const links = list(get(feed, "link"));
-    const rawLink = get(links.find((l) => get(l, "@_rel") === "alternate"), "@_href") || get(links[0], "@_href");
+    const rawLink = get(links.find((l) => [undefined, "alternate"].includes(get(l, "@_rel") as string)), "@_href") ||
+      get(links[0], "@_href");
     const link = httpsUrl(rawLink);
     return {
       channel_id: generateChannelId(rawLink),
