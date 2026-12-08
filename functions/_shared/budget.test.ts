@@ -63,6 +63,7 @@ Deno.test("withSlot: an older request that waits for room evicts a younger one, 
 });
 
 // 7 feeds of 40 MB reserve 7 x (1 MB + 40 MB x 6.22) = 1749 MB of the 1753 MB budget. One more feed of 0.4 MB takes 3.5 MB, which leaves
+// 0.5 MB, less than the 1 MB connection a ninth request reserves first.
 async function fillBudget(server: { base: string }, up: ReturnType<typeof stallingUpstream>) {
   const get = (url: string) => fetch(`${server.base}/proxy/rss/${encodeURIComponent(url)}`);
   const held = [...Array.from({ length: 7 }, (_, i) => get(up.url(i, 40e6))), get(up.url(7, 0.4e6))];
@@ -137,15 +138,15 @@ Deno.test("server: 40 small thumbs and 20 small feeds in parallel are never Busy
   }
 });
 
-Deno.test("server: 16 parallel 30 MB feeds staggered 5 ms apart: the oldest finish and only the youngest answer 503 Busy", async () => {
-  // Every body starts when the last request has arrived, so all 16 bodies stream together and the arrival order stays 5 ms apart.
-  // The upstream sends each body at 2 MB per 50 ms, so all 16 bodies grow at one rate on any machine. In CI, 16 unpaced 30 MB
-  // bodies all finished with no request Busy.
-  const arrived = Promise.withResolvers<void>();
-  let hits = 0;
-  const upstream = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async () => {
-    if (++hits === 16) arrived.resolve();
-    await arrived.promise;
+Deno.test("server: 16 parallel 30 MB feeds that arrive in turn: the oldest finish and only the youngest answer 503 Busy", async () => {
+  // The server takes a request's slot before it fetches, so when the upstream sees /f<i>, request i holds its place in arrival order.
+  // The test sends request i+1 only then. Under load, requests sent 5 ms apart reached the upstream out of order.
+  // Every body starts when the last request has arrived, so all 16 bodies stream together. The upstream sends each body at 2 MB per
+  // 50 ms, so all 16 bodies grow at one rate on any machine. In CI, 16 unpaced 30 MB bodies all finished with no request Busy.
+  const arrived = Array.from({ length: 16 }, () => Promise.withResolvers<void>());
+  const upstream = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, async (req) => {
+    arrived[Number(new URL(req.url).pathname.slice("/f".length))].resolve();
+    await Promise.all(arrived.map((a) => a.promise));
     let sent = 0;
     return new Response(
       new ReadableStream<Uint8Array>({
@@ -162,8 +163,11 @@ Deno.test("server: 16 parallel 30 MB feeds staggered 5 ms apart: the oldest fini
   try {
     const pending: Promise<Response>[] = [];
     for (let i = 0; i < 16; i++) {
-      pending.push(fetch(`${server.base}/proxy/rss/${encodeURIComponent(`http://127.0.0.1:${upstream.addr.port}/f${i}`)}`));
-      await new Promise((r) => setTimeout(r, 5));
+      const res = fetch(`${server.base}/proxy/rss/${encodeURIComponent(`http://127.0.0.1:${upstream.addr.port}/f${i}`)}`);
+      pending.push(res);
+      // The upstream answers no request before all 16 arrive, so an earlier answer means request i never reached the upstream.
+      const early = await Promise.race([arrived[i].promise, res]);
+      if (early) throw new Error(`Expected request ${i} to reach the upstream, received ${early.status} first. stderr: ${server.log()}`);
     }
     const responses = await Promise.all(pending);
     await Promise.all(responses.map((r) => r.body?.cancel()));
@@ -175,6 +179,8 @@ Deno.test("server: 16 parallel 30 MB feeds staggered 5 ms apart: the oldest fini
     assertEquals(server.log().split("\n").filter((l) => l.startsWith("busy:")).length, 16 - firstBusy);
   } finally {
     await server.stop();
+    // On a failure above, fewer than 16 requests arrived, and their upstream handlers still wait. shutdown waits for every handler.
+    for (const a of arrived) a.resolve();
     await upstream.shutdown();
   }
 });

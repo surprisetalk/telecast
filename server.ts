@@ -30,7 +30,7 @@ Deno.addSignalListener("SIGTERM", () => {
 });
 const rssCache = await diskCache("cache/rss");
 const thumbCache = await diskCache("cache/thumb");
-// Visitors choose the cached URLs, so old files go, and status watches the total size and free disk.
+// Visitors choose the cached URLs, so old files go, and status watches their total size.
 const CACHE_MAX_AGE_MS = 7 * 86_400_000;
 const sweepCaches = () => Promise.all(["cache/rss", "cache/thumb"].map((d) => sweep(d, CACHE_MAX_AGE_MS)));
 await sweepCaches();
@@ -139,11 +139,7 @@ export default {
         await holdAtLeast(bytes.length * FEED_FACTOR);
         const text = new TextDecoder().decode(bytes);
         try {
-          // The proxy's stale flag says the upstream failed and this is the cached copy.
-          const stale = feed.headers.get("x-telecast-stale");
-          return Response.json(rss.parseEpisodes(text, rss.parse(text, rssUrl).channel_id), {
-            headers: stale ? { "x-telecast-stale": stale } : {},
-          });
+          return Response.json(rss.parseEpisodes(text, rss.parse(text, rssUrl).channel_id));
         } catch (e) {
           const msg = `Expected the feed at ${rssUrl} to parse to episodes, received: ${e instanceof Error ? e.message : e}`;
           console.error(`episodes: ${JSON.stringify(msg)}`);

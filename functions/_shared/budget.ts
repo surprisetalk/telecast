@@ -15,7 +15,7 @@
 // then answer 503 Busy though they hold 4 MB. Cost: a reservation can fail mid-body, so the work so far is lost.
 // REVIEW: Only requests that call fetch take a slot, so cache hits never get a 503. Alternative: wrap the whole handler. It also
 // counts cache hits, and a library load of 30 cached feeds would 503. Cost: a cache hit on a 45 MB feed is not counted.
-export const MB = 1e6;
+const MB = 1e6;
 // 10% headroom: 80 parallel thumbs peaked at 2.04 GB with the full 1948 MB, 2.5% under the kill line.
 export const BUDGET = 0.9 * (2048 - 100) * MB;
 // A request that has called fetch holds a socket and parser state.

@@ -4,34 +4,32 @@ const QUALITY_THRESHOLD = 10;
 
 export type Sql = ReturnType<typeof db>;
 
-function parseQuery(raw: string): { tags: string[]; text: string } {
-  const tags: string[] = [];
-  const rest: string[] = [];
-  for (const tok of raw.split(/\s+/).filter(Boolean)) {
-    if (tok.startsWith("tag:")) {
-      const t = tok.slice(4).toLowerCase();
-      if (t) tags.push(t);
-    } else rest.push(tok);
-  }
-  return { tags, text: rest.join(" ").trim() };
-}
-
 export async function handleSearch(deps: { sql: Sql }, input: { query: string | null }): Promise<Response> {
   const { sql } = deps;
   const { query } = input;
   if (!query) return new Response("Missing required query parameter: 'q'. Example: /search?q=rust", { status: 400 });
 
-  const { tags, text } = parseQuery(query);
-  if (tags.length === 0 && !text) return new Response("Empty query", { status: 400 });
+  const tags: string[] = [];
+  const words: string[] = [];
+  for (const tok of query.split(/\s+/).filter(Boolean)) {
+    if (tok.startsWith("tag:")) {
+      const t = tok.slice(4).toLowerCase();
+      if (t) tags.push(t);
+    } else words.push(tok);
+  }
+  const text = words.join(" ");
+  if (tags.length === 0 && !text) {
+    return new Response(`Expected a search term or tag:name in q, received ${JSON.stringify(query)}. Example: /search?q=rust`, {
+      status: 400,
+    });
+  }
 
   const episodeThumbSubquery = sql`
     coalesce(
       (select thumb from episode e
        where e.channel_id = c.channel_id
          and e.thumb is not null
-         and not (lower(coalesce(title,'')) like '%#shorts%'
-               or lower(coalesce(title,'')) like '%#short%'
-               or lower(coalesce(description,'')) like '%#shorts%'
+         and not (lower(coalesce(title,'')) like '%#short%'
                or lower(coalesce(description,'')) like '%#short%'
                or coalesce(link,'') like '%/shorts/%')
        order by published_at desc nulls last
@@ -87,9 +85,7 @@ export async function handleSearch(deps: { sql: Sql }, input: { query: string | 
           order by score desc
           limit 50
         `;
-    return new Response(JSON.stringify(results), {
-      headers: { "Content-Type": "application/json" },
-    });
+    return Response.json(results);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`Search query failed for q=${JSON.stringify(query)}: ${JSON.stringify(message)}`);

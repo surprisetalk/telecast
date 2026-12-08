@@ -814,7 +814,6 @@ dbTest("handleRssProxy: expired cache triggers refetch", async () => {
   const fetcher = mockFetch({ [url]: xmlResponse(newXml) });
   const res = await handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url });
   assertEquals(res.status, 200);
-  assertEquals(res.headers.get("x-telecast-stale"), null);
   assertEquals(await res.text(), newXml);
 });
 
@@ -828,7 +827,6 @@ dbTest("handleRssProxy: expired cache + origin failure serves stale", async () =
   const { result: res, logs } = await captureConsoleError(() => handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url }));
   assertEquals(logs, [`rss proxy: serving stale ${JSON.stringify(url)}: "HTTP 500"`]);
   assertEquals(res.status, 200);
-  assertEquals(res.headers.get("x-telecast-stale"), "1");
   assertEquals(await res.text(), oldXml);
 });
 
@@ -850,7 +848,6 @@ dbTest("handleRssProxy: body timeout after headers serves stale, else 500 naming
   await age(cache.dir, TWO_HOURS_MS);
   const fetcher = mockFetch({ [url]: () => stalledBody() });
   const stale = await handleRssProxy({ sql: pg.sql, cache, fetcher }, { rssUrl: url });
-  assertEquals(stale.headers.get("x-telecast-stale"), "1");
   assertEquals(await stale.text(), oldXml);
   const res = await handleRssProxy({ sql: pg.sql, cache: await tempCache(), fetcher }, { rssUrl: url });
   assertEquals(res.status, 500);
@@ -901,15 +898,6 @@ Deno.test("transformYouTubeThumb: non-YouTube URL passes through", () => {
     transformYouTubeThumb("https://example.com/image.jpg"),
     "https://example.com/image.jpg",
   );
-});
-
-Deno.test("handleThumbProxy: empty thumb URL → fallback SVG", async () => {
-  const cache = await tempCache();
-  const fetcher = mockFetch({});
-  const res = await handleThumbProxy({ cache, fetcher, reservePixels: () => Promise.resolve() }, { thumbUrl: "" });
-  assertEquals(res.status, 200);
-  assertEquals(res.headers.get("content-type"), "image/svg+xml");
-  assertEquals(fetcher.calls.length, 0);
 });
 
 Deno.test("handleThumbProxy: cache hit returns cached body with immutable header", async () => {

@@ -45,7 +45,7 @@ export async function handleRssProxy(
   }
   const stale = (reason: string): Response => {
     console.error(`rss proxy: serving stale ${JSON.stringify(rssUrl)}: ${JSON.stringify(reason)}`);
-    return new Response(cachedText!, { headers: { "content-type": "application/xml", "x-telecast-stale": "1" } });
+    return new Response(cachedText!, { headers: { "content-type": "application/xml" } });
   };
   const networkError = (err: unknown): Response => {
     const msg = err instanceof DOMException && err.name === "TimeoutError"
