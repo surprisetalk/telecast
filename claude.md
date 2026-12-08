@@ -58,8 +58,8 @@ Telecasts is a podcast/video feed aggregator with:
 ### Data Flow
 
 1. The user subscribes to an RSS URL. The `librarySaving` port stores it in localStorage.
-2. The frontend requests `/proxy/rss/{url}`. `functions/proxy/rss/[[path]].ts` fetches and caches the feed, and upserts the channel to
-   PostgreSQL.
+2. The frontend requests `/proxy/rss/{url}`. On a cache miss, `functions/proxy/rss/[[path]].ts` fetches the feed. It upserts the channel to
+   PostgreSQL, then caches the feed.
 3. The frontend shows episodes in a grid and tracks playback in the client.
 
 ### Caches and limits
