@@ -197,6 +197,19 @@ Deno.test("refreshChannels", async (t) => {
     assertEquals((await pg.sql`select tags from channel where channel_id = 'okProtoLanguage'`)[0]!.tags, ["audio"]);
   });
 
+  await t.step("a channel fetched through its uploads playlist keeps its channel name", async () => {
+    const rows = await seedRows([{ id: "ka", rss: "https://www.youtube.com/feeds/videos.xml?channel_id=UC4a-Gbdw7vOaccHmFo40b9g" }]);
+    // YouTube titles every uploads playlist "Videos". The channel name is only in <author>.
+    const uploads = `<?xml version="1.0"?><feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+<id>yt:playlist:UULF4a-Gbdw7vOaccHmFo40b9g</id><yt:playlistId>UULF4a-Gbdw7vOaccHmFo40b9g</yt:playlistId>
+<yt:channelId>UC4a-Gbdw7vOaccHmFo40b9g</yt:channelId><title>Videos</title>
+<author><name>Khan Academy</name><uri>https://www.youtube.com/channel/UC4a-Gbdw7vOaccHmFo40b9g</uri></author></feed>`;
+    const uulfFetch: typeof fetch = (input, init) =>
+      Promise.resolve(init?.method === "HEAD" ? new Response(null) : new Response(String(input).includes("UULF") ? uploads : "no"));
+    await refreshChannels(pg.sql, uulfFetch, rows);
+    assertEquals((await pg.sql`select title from channel where channel_id = 'ka'`)[0]!.title, "Khan Academy");
+  });
+
   await t.step("a database error rejects the run", async () => {
     const rows = await seedRows([{ id: "good", rss: "https://good.example.org/feed" }]);
     await pg.sql`alter table channel add constraint no_good check (title <> 'Good')`;

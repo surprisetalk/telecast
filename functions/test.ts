@@ -817,7 +817,7 @@ const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
 dbTest("handleRssProxy: @handle → scrape → UULF feed XML", async () => {
   const xml =
-    `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><yt:playlistId>UULFreal</yt:playlistId><title>ok</title><entry><id>x</id><title>t</title><link href="https://y"/><published>2026-01-01T00:00:00Z</published><yt:channelId>UCreal</yt:channelId></entry></feed>`;
+    `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><yt:playlistId>UULFreal</yt:playlistId><title>Videos</title><author><name>Atrioc Clips</name></author><entry><id>x</id><title>t</title><link href="https://y"/><published>2026-01-01T00:00:00Z</published><yt:channelId>UCreal</yt:channelId></entry></feed>`;
   const fetcher = resolveFetch((url) => url.includes("playlist_id=UULFreal") ? new Response(xml) : undefined);
   const res = await handleRssProxy(
     { sql: pg.sql, cache: await tempCache(), fetcher },
@@ -825,6 +825,7 @@ dbTest("handleRssProxy: @handle → scrape → UULF feed XML", async () => {
   );
   assertEquals(res.status, 200);
   assertStringIncludes(await res.text(), "<yt:playlistId>UULFreal");
+  assertEquals((await pg.sql`select title from channel`).map((r) => r.title), ["Atrioc Clips"]);
 });
 
 dbTest("handleRssProxy: expired cache triggers refetch", async () => {

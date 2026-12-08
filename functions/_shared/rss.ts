@@ -335,7 +335,8 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       return {
         channel_id: `youtube.com/channel/${ytChannelId}`,
         rss,
-        title: sanitizeText(get(feed, "title")),
+        // YouTube titles every uploads playlist (UU, UULF, UUSH, ...) "Videos". Its <author><name> is the channel name.
+        title: sanitizeText(String(get(feed, "yt:playlistId") ?? "").startsWith("UU") ? get(feed, "author", "name") : get(feed, "title")),
         description: sanitizeText(get(feed, "subtitle")),
         thumb: httpsUrl(get(list(get(feed, "entry"))[0], "media:group", "media:thumbnail", "@_url")),
         updated_at: new Date(),
