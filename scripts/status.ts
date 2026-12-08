@@ -331,7 +331,9 @@ export function atJournalCap(text: string): boolean {
 
 async function backupMtimeMs(): Promise<number | null> {
   try {
-    return (await Deno.stat("nightly.dump")).mtime?.getTime() ?? null;
+    const mtime = (await Deno.stat("nightly.dump")).mtime;
+    if (!mtime) throw new Error("Expected a modification time on nightly.dump, received none. Check the file system that holds it.");
+    return mtime.getTime();
   } catch (e) {
     if (e instanceof Deno.errors.NotFound) return null;
     throw e;
@@ -354,7 +356,7 @@ export async function dbStats(url: string) {
   }
   const redact = (msg: string) => password ? msg.replaceAll(password, "***").replaceAll(decoded, "***") : msg;
   // The two counts scan every channel row, in about 100 ms. Postgres cancels the scan when status stops waiting for it.
-  const sql = db(url, { max: 1, idle_timeout: 5, connect_timeout: 1, connection: { statement_timeout: PROBE_MS } });
+  const sql = db(url, { connect_timeout: 1, connection: { statement_timeout: PROBE_MS } });
   try {
     const [r] = await sql<{ fresh_s: unknown; refreshed: unknown; failed: unknown; bytes: unknown }[]>`
       select

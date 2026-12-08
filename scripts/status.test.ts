@@ -107,9 +107,13 @@ Deno.test("parseInvocationId: reads the id of telecast-web's run, and a stopped 
 
 Deno.test("cacheBytes: sums files and skips an entry that vanished or dangles", async () => {
   const dir = await Deno.makeTempDir();
-  await Deno.writeTextFile(`${dir}/a`, "12345");
-  await Deno.symlink(`${dir}/gone`, `${dir}/dangling`);
-  assertEquals(await cacheBytes([dir]), 5);
+  try {
+    await Deno.writeTextFile(`${dir}/a`, "12345");
+    await Deno.symlink(`${dir}/gone`, `${dir}/dangling`);
+    assertEquals(await cacheBytes([dir]), 5);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("lastFinishAgeS: reads the age of a unit's last finished job from journalctl JSON", () => {
