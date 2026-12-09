@@ -1178,7 +1178,7 @@ viewBody model =
                         , div [ class "autogrid" ]
                             (Dict.values feed.episodes
                                 |> List.sortBy .index
-                                |> List.map (viewEpisodeCard (Result.toMaybe model.library) (Just rss))
+                                |> List.map (viewEpisodeCard (Result.toMaybe model.library) (Just rss) False)
                             )
                         ]
 
@@ -1211,13 +1211,13 @@ viewBody model =
                                     |> List.take (max 0 (30 - List.length episodesToShow))
 
                             queueCards =
-                                List.map (viewEpisodeCard (Just lib) Nothing) episodesToShow
+                                List.map (viewEpisodeCard (Just lib) Nothing True) episodesToShow
 
                             fillCards =
                                 List.map
                                     (\d ->
                                         div [ class "episode-card-dimmed" ]
-                                            [ viewEpisodeCard (Just lib) (Just d.rss) d.episode ]
+                                            [ viewEpisodeCard (Just lib) (Just d.rss) True d.episode ]
                                     )
                                     fillEpisodes
                         in
@@ -1254,7 +1254,7 @@ viewHistory model =
                     div [ class "empty-state" ] [ text "Play an episode to start your history." ]
 
                 else
-                    div [ class "autogrid" ] (List.map (viewEpisodeCard (Just lib) Nothing) lib.watchHistory)
+                    div [ class "autogrid" ] (List.map (viewEpisodeCard (Just lib) Nothing True) lib.watchHistory)
         ]
 
 
@@ -1316,8 +1316,8 @@ viewLive status =
             text ""
 
 
-viewEpisodeCard : Maybe Library -> Maybe Url -> Episode -> Html Msg
-viewEpisodeCard maybeLib maybeRss episode =
+viewEpisodeCard : Maybe Library -> Maybe Url -> Bool -> Episode -> Html Msg
+viewEpisodeCard maybeLib maybeRss showChannel episode =
     let
         episodePrefix =
             case ( episode.season, episode.episodeNum ) of
@@ -1375,7 +1375,7 @@ viewEpisodeCard maybeLib maybeRss episode =
                     [ text
                         (String.join " · "
                             (List.filterMap identity
-                                [ if maybeRss == Nothing then
+                                [ if showChannel then
                                     episode.channelTitle
 
                                   else

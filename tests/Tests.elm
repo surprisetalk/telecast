@@ -540,8 +540,22 @@ feedDecoders =
                 Expect.all
                     [ \_ -> Main.viewLive (Just Main.Live) |> Query.fromHtml |> Query.has [ Sel.class "live", Sel.text "LIVE" ]
                     , \_ -> Main.viewLive (Just Main.Pending) |> Query.fromHtml |> Query.has [ Sel.class "pending", Sel.text "UPCOMING" ]
-                    , \_ -> Main.viewEpisodeCard Nothing Nothing { ep | live = Just Main.Live } |> Query.fromHtml |> Query.has [ Sel.class "live-label" ]
-                    , \_ -> Main.viewEpisodeCard Nothing Nothing ep |> Query.fromHtml |> Query.hasNot [ Sel.class "live-label" ]
+                    , \_ -> Main.viewEpisodeCard Nothing Nothing True { ep | live = Just Main.Live } |> Query.fromHtml |> Query.has [ Sel.class "live-label" ]
+                    , \_ -> Main.viewEpisodeCard Nothing Nothing True ep |> Query.fromHtml |> Query.hasNot [ Sel.class "live-label" ]
+                    ]
+                    ()
+        , test "an episode card shows its channel name beside the date, except on the channel's own page" <|
+            \_ ->
+                let
+                    base =
+                        sampleEpisode "x"
+
+                    ep =
+                        { base | channelTitle = Just "Khan Academy", publishedAt = Just "2026-12-03T18:30:28+00:00" }
+                in
+                Expect.all
+                    [ \_ -> Main.viewEpisodeCard Nothing (Just exampleUrl) True ep |> Query.fromHtml |> Query.find [ Sel.class "episode-meta" ] |> Query.has [ Sel.text "Khan Academy · 3 Dec 2026" ]
+                    , \_ -> Main.viewEpisodeCard Nothing (Just exampleUrl) False ep |> Query.fromHtml |> Query.find [ Sel.class "episode-meta" ] |> Query.hasNot [ Sel.text "Khan Academy" ]
                     ]
                     ()
         , test "a channel card offers subscribe only when the library loaded" <|

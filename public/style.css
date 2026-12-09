@@ -411,6 +411,7 @@ img[data-thumb] {
 
 .episode-meta,
 .channel-meta {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
