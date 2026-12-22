@@ -39,6 +39,8 @@ Deno.test("server: serves the app, app routes, and a resized thumb, with no data
       const res = await fetch(base + path);
       assertEquals([path, res.status, await res.text()], [path, 200, index]);
     }
+    const channel = await fetch(`${base}/https%3A%2F%2Fa.example%2Ffeed.xml?e=1`, { redirect: "manual" });
+    assertEquals([channel.status, await channel.text()], [200, index]);
     // iOS and Android install the app from these: the page links both, and each icon is served at the size the manifest declares.
     assertStringIncludes(index, '<link rel="manifest" href="/manifest.json" />');
     assertStringIncludes(index, '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />');

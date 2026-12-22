@@ -24,6 +24,8 @@ export async function handleSearch(deps: { sql: Sql }, input: { query: string | 
     });
   }
 
+  // The clients read only these. c.* adds keywords, the lexemes of 20 episodes per row.
+  const columns = sql`c.channel_id, c.rss, c.title, c.description, c.thumb, c.author, c.episode_count, c.categories`;
   const episodeThumbSubquery = sql`
     coalesce(
       (select thumb from episode e
@@ -48,14 +50,14 @@ export async function handleSearch(deps: { sql: Sql }, input: { query: string | 
     const results = tags.length > 0 && !text
       ? tags.includes("featured")
         ? await sql`
-          select c.*, ${episodeThumbSubquery} as episode_thumb
+          select ${columns}, ${episodeThumbSubquery} as episode_thumb
           from channel c
           where c.tags @> ${tags}::text[]
           order by c.latest_episode_at desc nulls last
           limit 50
         `
         : await sql`
-          select c.*, ${episodeThumbSubquery} as episode_thumb
+          select ${columns}, ${episodeThumbSubquery} as episode_thumb
           from channel c
           where c.tags @> ${tags}::text[]
             and c.quality >= ${QUALITY_THRESHOLD}
@@ -63,7 +65,7 @@ export async function handleSearch(deps: { sql: Sql }, input: { query: string | 
           limit 50
         `
       : await sql`
-          select c.*, ${episodeThumbSubquery} as episode_thumb,
+          select ${columns}, ${episodeThumbSubquery} as episode_thumb,
             (
               0.6 * ts_rank_cd(
                 to_tsvector('english', c.title || ' ' || coalesce(c.description, '')) ||

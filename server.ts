@@ -153,10 +153,12 @@ export default {
           thumbUrl: path.slice("/proxy/thumb/".length),
         }));
     }
+    // A channel page is /{percent-encoded feed URL}. serveDir would answer it 301, because the decoded path holds "//".
+    if (/^\/https?(%3A|:)/i.test(pathname)) return serveFile(req, `${PUBLIC}/index.html`);
     // No file name in public/ passes 255 bytes, and a longer one makes Deno's stat throw, which serveDir turns into a 500.
     if (path.split("/").some((seg) => new TextEncoder().encode(seg).length > 255)) return new Response("Not Found", { status: 404 });
     const res = await serveDir(req, { fsRoot: PUBLIC, quiet: true });
-    // Elm pushes paths like /episode/..., so a missing path without a file extension is an app route.
+    // Elm pushes paths like /remix and /history, so a missing path without a file extension is an app route.
     if (res.status === 404 && !pathname.split("/").pop()!.includes(".")) return serveFile(req, `${PUBLIC}/index.html`);
     return res;
   },

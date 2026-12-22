@@ -108,6 +108,8 @@ export async function handleRssProxy(
       );
     }
   }
+  // NOTE: Only the stored feed URL updates a row, because channel_id comes from the feed's own <link>, which any feed can copy.
+  // Alternative: update from any URL. A visitor's feed could then rewrite another channel's title and thumb.
   await sql`
     insert into channel ${sql(channel)}
     on conflict (channel_id) do update
@@ -120,6 +122,7 @@ export async function handleRssProxy(
         THEN (SELECT array_agg(DISTINCT t) FROM unnest(coalesce(channel.tags, '{}') || excluded.tags) AS t)
         ELSE channel.tags
       END
+    where channel.rss = excluded.rss
   `;
   await cache.put(rssUrl, text);
   if (rssUrl !== rawUrl) await cache.put(resolvedKey, rssUrl);

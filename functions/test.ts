@@ -739,6 +739,19 @@ dbTest("handleRssProxy: a second fetch updates description and thumb and keeps t
   assertEquals(rows.map((r) => ({ ...r })), [{ description: "New words", thumb: "https://example.com/new.jpg", tags: ["keep"] }]);
 });
 
+dbTest("handleRssProxy: a feed at another URL with the same <link> leaves the stored channel as it is", async () => {
+  const [stored, copy] = ["https://stored.example.com/feed.xml", "https://copy.example.com/feed.xml"];
+  const sql = await freshSql();
+  const run = async (url: string, xml: string) => {
+    const res = await handleRssProxy({ sql, cache: await tempCache(), fetcher: mockFetch({ [url]: xmlResponse(xml) }) }, { rssUrl: url });
+    assertEquals([res.status, await res.text()], [200, xml]);
+  };
+  await run(stored, PODCAST_ITUNES_XML);
+  const before = await sql`select * from channel`;
+  await run(copy, PODCAST_ITUNES_XML.replace("A test podcast with", "Copied"));
+  assertEquals([...await sql`select * from channel`], [...before]);
+});
+
 dbTest("handleRssProxy: a 404, a fetch rejection, or a timeout returns 500 naming the URL and the cause", async () => {
   const url = "https://dead.example.com/feed.xml";
   const rows: [string, MockFetchRoute, string][] = [
