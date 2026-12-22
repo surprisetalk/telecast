@@ -228,9 +228,11 @@ export function backupAgeS(mtimeMs: number | null, nowMs: number): number | null
   return ageS;
 }
 
-async function run(cmd: string, args: string[]): Promise<string> {
+export async function run(cmd: string, args: string[]): Promise<string> {
   const out = await new Deno.Command(cmd, { args, signal: AbortSignal.timeout(PROBE_MS) }).output();
-  if (!out.success) {
+  // journalctl --grep exits 1 with no output when nothing matches. The caller's parser names that case.
+  const noMatch = out.code === 1 && out.stderr.length === 0 && args.some((a) => a.startsWith("--grep="));
+  if (!out.success && !noMatch) {
     throw new Error(
       `Expected ${cmd} ${args.join(" ")} to exit 0, received exit ${out.code}: ${new TextDecoder().decode(out.stderr).slice(0, 200)}`,
     );

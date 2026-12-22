@@ -1,4 +1,4 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   atJournalCap,
   backupAgeS,
@@ -14,6 +14,7 @@ import {
   parseMemory,
   parseStartS,
   parseStats,
+  run,
   servedCommit,
 } from "./status.ts";
 
@@ -88,6 +89,12 @@ Deno.test("grade: errors and empty data score 0", () => {
 Deno.test("grade: a non-finite score throws instead of printing invalid JSON", () => {
   assertThrows(() => grade({ ...healthy, stats: { ok: { freshS: 300, refreshed: 1000, failed: 100, bytes: 0 } } }), Error, "Infinity");
   assertThrows(() => grade({ ...healthy, search: { ok: NaN } }), Error, "NaN");
+});
+
+Deno.test("run: a --grep with no match is empty output, and any other failure throws", async () => {
+  assertEquals(await run("sh", ["-c", "exit 1", "--grep=x"]), "");
+  await assertRejects(() => run("sh", ["-c", "exit 1"]), Error, "to exit 0");
+  await assertRejects(() => run("sh", ["-c", "echo bad >&2; exit 1", "--grep=x"]), Error, "bad");
 });
 
 Deno.test("parseStats: reads refresh's line, and a missing or malformed line throws", () => {

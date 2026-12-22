@@ -7,7 +7,6 @@ export interface Channel {
   title: string | null;
   description: string | null;
   thumb: string | null;
-  updated_at: Date;
   author: string | null;
   language: string | null;
   explicit: boolean | null;
@@ -104,7 +103,6 @@ const channelChecks = {
   title: text,
   description: text,
   thumb: text,
-  updated_at: timestamp,
   author: text,
   language: text,
   explicit: bool,
@@ -342,7 +340,6 @@ function channel(xmlText: string, sourceUrl: string): Channel {
         title: sanitizeText(String(get(feed, "yt:playlistId") ?? "").startsWith("UU") ? get(feed, "author", "name") : get(feed, "title")),
         description: sanitizeText(get(feed, "subtitle")),
         thumb: httpsUrl(get(list(get(feed, "entry"))[0], "media:group", "media:thumbnail", "@_url")),
-        updated_at: new Date(),
         author: sanitizeText(get(feed, "author", "name")),
         language: null,
         explicit: null,
@@ -365,7 +362,6 @@ function channel(xmlText: string, sourceUrl: string): Channel {
       title: sanitizeText(get(feed, "title")),
       description: sanitizeText(get(feed, "subtitle") || get(feed, "description")),
       thumb: httpsUrl(get(feed, "icon") || get(feed, "logo") || get(list(get(feed, "media:thumbnail"))[0], "@_url")),
-      updated_at: new Date(),
       author: sanitizeText(get(feed, "author", "name")),
       language: str(get(feed, "@_xml:lang")) || null,
       explicit: parseExplicit(get(feed, "itunes:explicit")),
@@ -404,7 +400,6 @@ function channel(xmlText: string, sourceUrl: string): Channel {
         get(list(get(channel, "image"))[0], "url") || str(get(list(get(channel, "itunes:image"))[0], "@_href")) ||
           get(list(get(channel, "media:thumbnail"))[0], "@_url") || null,
       ),
-      updated_at: new Date(),
       author: sanitizeText(get(channel, rdf ? "dc:creator" : "itunes:author")),
       language: sanitizeText(get(channel, rdf ? "dc:language" : "language")),
       explicit: rdf ? null : parseExplicit(get(channel, "itunes:explicit")),
