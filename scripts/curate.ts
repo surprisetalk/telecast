@@ -2,8 +2,8 @@ import db from "postgres";
 
 type Curation = { priority: string[] };
 
-export function selectFeatured(c: Curation, known: Set<string>): string[] {
-  const featured = [...new Set(c.priority)].sort();
+export function selectFeatured(c: Curation, known: Set<string>): Set<string> {
+  const featured = new Set(c.priority);
   for (const id of featured) {
     if (!known.has(id)) {
       throw new Error(
@@ -62,7 +62,7 @@ async function main() {
 
   const rows = await sql<{ channel_id: string; tags: string[] | null }[]>`select channel_id, tags from channel`;
 
-  const target = new Set(selectFeatured(c, new Set(rows.map((r) => r.channel_id))));
+  const target = selectFeatured(c, new Set(rows.map((r) => r.channel_id)));
   const current = new Set(rows.filter((r) => (r.tags ?? []).includes("featured")).map((r) => r.channel_id));
   const toAdd = [...target].filter((id) => !current.has(id));
   const toRemove = [...current].filter((id) => !target.has(id));
@@ -86,7 +86,7 @@ async function main() {
   if (toAdd.length) {
     const r = await sql`
       update channel
-      set tags = (select array_agg(distinct t) from unnest(coalesce(tags, '{}') || array['featured']) t)
+      set tags = array_append(tags, 'featured')
       where channel_id = any(${toAdd})
       returning channel_id
     `;

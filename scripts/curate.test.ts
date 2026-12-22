@@ -1,9 +1,9 @@
 import { assertEquals, assertThrows } from "@std/assert";
 import { parseCuration, selectFeatured } from "./curate.ts";
 
-Deno.test("selectFeatured: priority is featured, deduped and sorted", () => {
-  assertEquals(selectFeatured({ priority: [] }, new Set()), []);
-  assertEquals(selectFeatured({ priority: ["f", "e", "f"] }, new Set(["e", "f"])), ["e", "f"]);
+Deno.test("selectFeatured: priority is featured, deduped", () => {
+  assertEquals(selectFeatured({ priority: [] }, new Set()), new Set());
+  assertEquals(selectFeatured({ priority: ["f", "e", "f"] }, new Set(["e", "f"])), new Set(["e", "f"]));
 });
 
 Deno.test("parseCuration: the committed curation.json parses", async () => {

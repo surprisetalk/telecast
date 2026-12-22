@@ -221,7 +221,7 @@ function inferKeywordTags(episodes: Episode[]): string[] {
   const text = episodes.slice(0, 20).map((e) => `${e.title} ${e.description ?? ""}`).join(" ").toLowerCase();
   const hits: Record<string, number> = {};
   for (const [kw, tags] of Object.entries(KEYWORD_TAG_MAP)) {
-    const m = text.match(new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"));
+    const m = text.match(new RegExp(`\\b${kw}\\b`, "g"));
     if (m) { for (const tag of tags) hits[tag] = (hits[tag] ?? 0) + m.length; }
   }
   return Object.entries(hits).filter(([, n]) => n >= 2).map(([t]) => t);
@@ -291,7 +291,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
   // Only fetch and parse errors are caught here. A database error or a bug rejects the pool, and the run exits nonzero.
   await pool(channels, CONCURRENCY, async (channel) => {
     const index = ++started;
-    const shortUrl = channel.rss.replace(/^https?:\/\//, "").slice(0, 50);
+    const shortUrl = channel.rss.replace(/^https?:\/\//, "");
     const host = hostOf(channel);
     const counts = hosts.get(host) ?? { fetches: 0, httpErrors: 0 };
     hosts.set(host, counts);
@@ -322,7 +322,9 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
       episodes = [...new Map(parseEpisodes(text, channel.channel_id).map((e) => [e.episode_id, e])).values()];
     } catch (e) {
       const name = (e as Error).name;
-      const msg = name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}` : (e as Error).message;
+      const msg = name === "TimeoutError"
+        ? `Timed out after ${FETCH_TIMEOUT_MS} ms fetching ${fetchUrl}`
+        : (e as Error).message.replaceAll("\0", "\\0"); // postgres text rejects NUL
       failures.push({ channel, msg, http: false });
       console.log(`[${index}/${total}] ✗ ${shortUrl} → ${msg}`);
       return;
@@ -476,14 +478,6 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
   }
 
   console.log(`\nDone: ${succeeded} succeeded, ${failures.length} failed`);
-
-  if (failures.length > 0) {
-    console.log("\nFailed:");
-    for (const f of failures) {
-      const shortUrl = f.channel.rss.replace(/^https?:\/\//, "");
-      console.log(`  • ${shortUrl} → ${f.msg}`);
-    }
-  }
 }
 
 async function main() {

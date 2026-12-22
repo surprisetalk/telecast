@@ -41,6 +41,7 @@ Deno.test("linksFromHnHits: reads url/title/story_text/comment_text, tolerates n
     { url: "https://www.youtube.com/@storyChannel", title: null },
     { title: "loved https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa", url: "https://news.example.com" },
     { comment_text: "mirror at https://m.youtube.com/user/prof", story_text: null },
+    { comment_text: "escaped &lt;a href=&quot;https:&#x2F;&#x2F;www.youtube.com&#x2F;@escaped&quot;&gt;" },
     { url: 42 },
     "not an object",
   ];
@@ -48,6 +49,7 @@ Deno.test("linksFromHnHits: reads url/title/story_text/comment_text, tolerates n
     "https://www.youtube.com/@storyChannel",
     "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa",
     "https://www.youtube.com/user/prof",
+    "https://www.youtube.com/@escaped",
   ]);
   assertEquals(linksFromHnHits(null), []);
 });
@@ -126,6 +128,9 @@ Deno.test("seedChannel: inserts the feed url as rss, tags it, and adds tags to a
     assertEquals((await row())[0]!.tags, ["lectures"]);
     assertEquals((await seedChannel(sql, feed, ["lectures"])).status, "exists");
     assertEquals((await row())[0]!.tags, ["lectures"]);
+    await sql`delete from channel`;
+    await sql`alter table channel add constraint no_rows check (false)`;
+    await assertRejects(() => seedChannel(sql, feed, []), Error, "no_rows");
   } finally {
     globalThis.fetch = realFetch;
   }

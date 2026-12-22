@@ -156,6 +156,7 @@ Deno.test("refreshChannels", async (t) => {
     const dup =
       `<item><title>Dup</title><guid>g1</guid><enclosure url="https://dup.example.org/1.mp3" type="audio/mpeg" length="1"/></item>`;
     const bad: Record<string, [string, string]> = {
+      nulParserError: [`<rss><a ${nul}`, "readTagExp"],
       durationTooBig: [item("<itunes:duration>99999999999</itunes:duration>"), "duration_seconds"],
       seasonTooBig: [item("<itunes:season>99999999999</itunes:season>"), "season"],
       episodeTooBig: [item("<itunes:episode>3000000000</itunes:episode>"), "episode"],

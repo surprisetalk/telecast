@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities";
 import db from "postgres";
 import { readCapped } from "../functions/_shared/body.ts";
 import { MAX_FEED_MB, parse } from "../functions/_shared/rss.ts";
@@ -24,8 +25,9 @@ export function extractYoutubeLinks(text: string): string[] {
 export function linksFromHnHits(hits: unknown): string[] {
   const out: string[] = [];
   for (const hit of Array.isArray(hits) ? hits : []) {
+    // Algolia escapes story_text and comment_text as HTML: https:&#x2F;&#x2F;youtube.com.
     for (const f of [hit?.url, hit?.title, hit?.story_text, hit?.comment_text]) {
-      if (typeof f === "string") out.push(...extractYoutubeLinks(f));
+      if (typeof f === "string") out.push(...extractYoutubeLinks(decodeHTMLStrict(f)));
     }
   }
   return out;
@@ -126,19 +128,15 @@ export async function seedChannel(
   const merged = [...new Set([...(channel.tags ?? []), ...tags])];
   channel.tags = merged.length ? merged : null;
 
-  try {
-    // A channel seeded earlier gains new tags. The where clause skips the write when it has them all or there are none.
-    const rows = await sql`
+  // A channel seeded earlier gains new tags. The where clause skips the write when it has them all or there are none.
+  const rows = await sql`
       insert into channel ${sql(channel)}
       on conflict (channel_id) do update
         set tags = (select array_agg(distinct t order by t) from unnest(coalesce(channel.tags, '{}') || excluded.tags) t)
         where not coalesce(channel.tags, '{}') @> excluded.tags
       returning xmax = 0 as inserted
     `;
-    return { feed, status: rows[0]?.inserted ? "inserted" : "exists" };
-  } catch (e) {
-    return { feed, status: `insert-error: ${(e as Error).message}` };
-  }
+  return { feed, status: rows[0]?.inserted ? "inserted" : "exists" };
 }
 
 export async function gather(sources: [string, () => Promise<string[]>][]): Promise<string[]> {
@@ -190,7 +188,7 @@ async function main() {
     ["archive", () => Promise.resolve(ARCHIVE_FEEDS)],
     ["github", () => fromGithub(fetch)],
     ["hn", async () => {
-      const url = `https://hn.algolia.com/api/v1/search?query=youtube.com&tags=(story,comment)&hitsPerPage=1000`;
+      const url = `https://hn.algolia.com/api/v1/search_by_date?query=youtube.com&tags=(story,comment)&hitsPerPage=1000`;
       const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!res.ok) throw new Error(`HN Algolia HTTP ${res.status}`);
       const data = await res.json() as { hits?: unknown };
@@ -217,7 +215,7 @@ async function main() {
     console.error(
       `seed.ts: expected at least one channel inserted or already present, received ${
         JSON.stringify(tally)
-      }. Read the statuses above: resolve-error and feed HTTP point at YouTube or a source, insert-error points at the database.`,
+      }. Read the statuses above: resolve-error and feed HTTP point at YouTube or a source.`,
     );
     Deno.exit(1);
   }
