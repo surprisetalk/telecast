@@ -1,5 +1,3 @@
-import db from "postgres";
-
 const SITE = "https://telecast.company";
 // The status check answers within 1 s. A probe still running after PROBE_MS reads as failed, and Deno.exit ends it.
 const PROBE_MS = 800;
@@ -14,9 +12,11 @@ const JOB_DONE_ID = "39f53479d3a045ac8e11786248231fbf";
 
 type Measured<T> = { ok: T } | { error: string };
 
+type Stats = { freshS: number | null; refreshed: number; failed: number; bytes: number };
+
 export type Measurements = {
   search: Measured<number>;
-  db: Measured<{ freshS: number | null; refreshed: number; failed: number; bytes: number }>;
+  stats: Measured<Stats>;
   curate: Measured<number | null>;
   fence: Measured<boolean>;
   cache: Measured<number>;
@@ -28,7 +28,7 @@ export type Measurements = {
 };
 
 export function grade(m: Measurements): { name: string; score: number }[] {
-  const db = "ok" in m.db ? m.db.ok : null;
+  const stats = "ok" in m.stats ? m.stats.ok : null;
   const age = (r: Measured<number | null>, limitS: number) => "ok" in r && r.ok !== null ? limitS / Math.max(r.ok, 1) : 0;
   // REVIEW: At most 10 Busy answers per hour. Alternative: 0. One crawler burst would then fail every hour. 10 is a guess; tune it from real counts.
   const BUSY_LIMIT = 10;
@@ -38,15 +38,15 @@ export function grade(m: Measurements): { name: string; score: number }[] {
       name: `/search?q=tag:featured answers 200 within ${PROBE_MS} ms.`,
       score: "ok" in m.search ? PROBE_MS / Math.max(m.search.ok, 1) : 0,
     },
-    { name: "A feed refreshed in the past 15 min.", score: db?.freshS != null ? 900 / Math.max(db.freshS, 1) : 0 },
+    { name: "A feed refreshed in the past 15 min.", score: stats?.freshS != null ? 900 / Math.max(stats.freshS, 1) : 0 },
     {
       name: "At most 20% of channels refreshed in the past 24h failed.",
-      score: db && db.refreshed > 0 ? (1 - db.failed / db.refreshed) / 0.8 : 0,
+      score: stats && stats.refreshed > 0 ? (1 - stats.failed / stats.refreshed) / 0.8 : 0,
     },
     { name: "Curate succeeded in the past 2 days.", score: age(m.curate, 2 * DAY_S) },
     // REVIEW: No seed condition. systemd forgets seed's last run on a reboot, so the weekly job read red for up to a week after one.
     // Alternative: seed writes its finish time to Postgres, and status reads it. Cost now: nothing reports a seed that stops running.
-    { name: "The database is smaller than 50 GB.", score: db ? 50e9 / db.bytes : 0 },
+    { name: "The database is smaller than 50 GB.", score: stats ? 50e9 / stats.bytes : 0 },
     { name: "The feed proxy cannot reach pc's loopback.", score: "ok" in m.fence && m.fence.ok ? 1 : 0 },
     { name: "Refresh succeeded in the past 15 min.", score: age(m.refresh, 15 * 60) },
     {
@@ -78,7 +78,7 @@ export function grade(m: Measurements): { name: string; score: number }[] {
   return cs;
 }
 
-// The timer bounds every probe, also one with no abort signal, like a postgres.js query.
+// The timer bounds every probe, also one with no abort signal, like the sum of cache/.
 async function measured<T>(what: string, f: () => Promise<T>): Promise<Measured<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -255,58 +255,33 @@ export function atJournalCap(text: string): boolean {
   return text.split("\n").filter((l) => l !== "").length >= JOURNAL_LINES;
 }
 
-export async function dbStats(url: string) {
-  let password: string;
+// The line that refresh.ts logs at the end of each run.
+export function parseStats(text: string, nowMs: number): Stats {
+  const line = text.trim();
+  let r: Record<string, unknown> = {};
   try {
-    password = new URL(url).password;
-  } catch {
-    // The URL holds a password, so the message must not echo it.
-    throw new Error("DATABASE_URL is not a valid URL. Expected postgres://user:password@host/db. Fix it in .env.");
+    r = JSON.parse(line.slice("stats: ".length)) ?? {};
+  } catch { /* the check below names the line */ }
+  const count = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const { fresh_at, refreshed, failed, bytes } = r;
+  if (
+    !line.startsWith("stats: ") || !(fresh_at === null || count(fresh_at)) || !count(refreshed) || !count(failed) || failed > refreshed ||
+    !count(bytes) || bytes < 1
+  ) {
+    throw new Error(
+      `Expected telecast-refresh to log stats: {"fresh_at": <unix seconds or null>, "refreshed", "failed" <= refreshed, "bytes" >= 1}, received ${
+        JSON.stringify(line.slice(0, 200))
+      }. Run: journalctl -u telecast-refresh`,
+    );
   }
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(password);
-  } catch {
-    throw new Error("DATABASE_URL's password is not percent-encoded. Expected each % in it written as %25. Fix it in .env.");
+  const freshS = fresh_at === null ? null : nowMs / 1000 - fresh_at;
+  if (freshS !== null && freshS < -SKEW_S) {
+    throw new Error(`Expected the newest refresh in the past, received unix ${fresh_at}. Check this host's clock.`);
   }
-  const redact = (msg: string) => password ? msg.replaceAll(password, "***").replaceAll(decoded, "***") : msg;
-  // The two counts scan every channel row, in about 100 ms. Postgres cancels the scan when status stops waiting for it.
-  const sql = db(url, { connect_timeout: 1, connection: { statement_timeout: PROBE_MS } });
-  try {
-    const [r] = await sql<{ fresh_s: unknown; refreshed: unknown; failed: unknown; bytes: unknown }[]>`
-      select
-        extract(epoch from now() - max(last_success_at))::float8 as fresh_s,
-        count(*) filter (where greatest(last_success_at, last_error_at) > now() - interval '24 hours')::int as refreshed,
-        count(*) filter (
-          where last_error_at > now() - interval '24 hours' and last_error_at > coalesce(last_success_at, '-infinity')
-        )::int as failed,
-        pg_database_size(current_database())::float8 as bytes
-      from channel
-    `;
-    const finite = (v: unknown, min: number) => typeof v === "number" && Number.isFinite(v) && v >= min;
-    if (
-      !r || !(r.fresh_s === null || finite(r.fresh_s, -SKEW_S)) || !finite(r.refreshed, 0) || !finite(r.failed, 0) ||
-      (r.failed as number) > (r.refreshed as number) || !finite(r.bytes, 1)
-    ) {
-      throw new Error(
-        `Expected one row {fresh_s >= -${SKEW_S} or null, 0 <= failed <= refreshed, bytes >= 1}, received ${JSON.stringify(r)}`,
-      );
-    }
-    return { freshS: r.fresh_s as number | null, refreshed: r.refreshed as number, failed: r.failed as number, bytes: r.bytes as number };
-  } catch (e) {
-    throw new Error(redact(e instanceof Error ? e.message : String(e)));
-  } finally {
-    await sql.end({ timeout: 1 });
-  }
+  return { freshS, refreshed, failed, bytes };
 }
 
 if (import.meta.main) {
-  const url = Deno.env.get("DATABASE_URL");
-  if (!url) {
-    throw new Error(
-      "DATABASE_URL is missing. Expected a postgres URL in .env. Received undefined. On pc, set DATABASE_URL=postgres:///telecast plus PGHOST, PGUSER, and PGPASSWORD in .env.",
-    );
-  }
   const [search, stats, curate, fence, cache, refresh, deploy, busy, backup, memory] = await Promise.all([
     measured(`fetching ${SEARCH_URL}`, async () => {
       const t0 = performance.now();
@@ -325,7 +300,20 @@ if (import.meta.main) {
       }
       return ms;
     }),
-    measured("querying the channel table", () => dbStats(url)),
+    // NOTE: Refresh counts the channels and logs them. Alternative: count here. The scan of every channel row takes over 1 s on a loaded pc.
+    // _SYSTEMD_UNIT= is one index lookup, and --unit= ORs in more fields.
+    measured("reading the last stats line of telecast-refresh", async () =>
+      parseStats(
+        await run("journalctl", [
+          "_SYSTEMD_UNIT=telecast-refresh.service",
+          "--grep=^stats: ",
+          "--lines=1",
+          "--output=cat",
+          "--quiet",
+          "--no-pager",
+        ]),
+        Date.now(),
+      )),
     measured("reading systemctl show telecast-curate.service", async () =>
       lastRunAgeS(
         "telecast-curate.service",
@@ -417,11 +405,11 @@ if (import.meta.main) {
       async () => parseMemory(await run("systemctl", ["show", "telecast-web", "--property=MemoryPeak,MemoryMax"])),
     ),
   ]);
-  const m: Measurements = { search, db: stats, curate, fence, cache, refresh, deploy, busy, backup, memory };
+  const m: Measurements = { search, stats, curate, fence, cache, refresh, deploy, busy, backup, memory };
   // snitch parses from the first line that starts with "{", so a reason line stays on one line.
   for (const [name, r] of Object.entries(m)) if ("error" in r) console.log(`${name}: ${r.error.replace(/\s+/g, " ")}`);
-  if ("ok" in stats && stats.ok.freshS === null) console.log("db: no channel has a last_success_at");
-  if ("ok" in stats && stats.ok.refreshed === 0) console.log("db: no channel was refreshed in the past 24h");
+  if ("ok" in stats && stats.ok.freshS === null) console.log("stats: no channel has a last_success_at");
+  if ("ok" in stats && stats.ok.refreshed === 0) console.log("stats: no channel was refreshed in the past 24h");
   if ("ok" in fence && !fence.ok) {
     console.log(`fence: telecast-web logged no "${FENCE_HOLDS}" since its start. Run: journalctl -u telecast-web --grep=^fence:`);
   }

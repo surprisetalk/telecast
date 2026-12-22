@@ -480,6 +480,21 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
   console.log(`\nDone: ${succeeded} succeeded, ${failures.length} failed`);
 }
 
+// scripts/status.ts reads this from the journal, because the scan of every channel row is too slow for a status check.
+export async function channelStats(sql: db.Sql) {
+  const [r] = await sql<{ fresh_at: number | null; refreshed: number; failed: number; bytes: number }[]>`
+    select
+      extract(epoch from max(last_success_at))::float8 as fresh_at,
+      count(*) filter (where greatest(last_success_at, last_error_at) > now() - interval '24 hours')::int as refreshed,
+      count(*) filter (
+        where last_error_at > now() - interval '24 hours' and last_error_at > coalesce(last_success_at, '-infinity')
+      )::int as failed,
+      pg_database_size(current_database())::float8 as bytes
+    from channel
+  `;
+  return r!;
+}
+
 async function main() {
   if (Deno.args.length) {
     throw new Error(`refresh.ts: expected no arguments, received ${JSON.stringify(Deno.args)}. Run it with no arguments.`);
@@ -508,6 +523,7 @@ async function main() {
 
   console.log(`Processing ${channels.length} channels...\n`);
   await refreshChannels(sql, fetch, channels);
+  console.log(`stats: ${JSON.stringify(await channelStats(sql))}`);
   await sql.end();
 }
 

@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from "@std/assert";
 import { pgtemp } from "@surprisetalk/pgtemp";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { MAX_FEED_MB } from "../functions/_shared/rss.ts";
-import { type Due, refreshChannels } from "./refresh.ts";
+import { channelStats, type Due, refreshChannels } from "./refresh.ts";
 
 const RSS = `<?xml version="1.0"?><rss version="2.0"><channel><title>Good</title><link>https://good.example.org/</link>
 <item><title>One</title><guid>g1</guid><enclosure url="https://good.example.org/1.mp3" type="audio/mpeg" length="1"/></item></channel></rss>`;
@@ -90,6 +90,8 @@ Deno.test("refreshChannels", async (t) => {
     await refreshChannels(pg.sql, strict, rows);
     assertEquals((await state("bad")).last_error_at !== null, true);
     assertEquals((await state("good")).last_success_at !== null, true);
+    const s = await channelStats(pg.sql);
+    assertEquals([s.refreshed, s.failed, Math.abs(s.fresh_at! - Date.now() / 1000) < 300, s.bytes > 0], [2, 1, true, true]);
   });
 
   await t.step("a feed over the cap marks its channel and spares the rest", async () => {

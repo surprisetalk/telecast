@@ -7,7 +7,7 @@
     "@surprisetalk/pgtemp": "jsr:@surprisetalk/pgtemp@0.3.1"
   },
   "tasks": {
-    "status": "deno run -A --env-file=.env scripts/status.ts",
+    "status": "deno run -A scripts/status.ts",
     "serve": "deno serve --allow-net --allow-env --allow-ffi --allow-sys --allow-read=public,cache,node_modules,/run/telecast-web,/run/postgresql --allow-write=cache,/run/telecast-web,/run/postgresql --env-file=.env --host=127.0.0.1 --port=8047 server.ts"
   }
 }

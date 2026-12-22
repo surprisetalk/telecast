@@ -1,10 +1,9 @@
-import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import {
   atJournalCap,
   backupAgeS,
   cacheBytes,
   countBusy,
-  dbStats,
   grade,
   httpsRemote,
   lastFinishAgeS,
@@ -14,12 +13,13 @@ import {
   parseLsRemote,
   parseMemory,
   parseStartS,
+  parseStats,
   servedCommit,
 } from "./status.ts";
 
 const healthy: Measurements = {
   search: { ok: 400 },
-  db: { ok: { freshS: 300, refreshed: 1000, failed: 100, bytes: 5e9 } },
+  stats: { ok: { freshS: 300, refreshed: 1000, failed: 100, bytes: 5e9 } },
   curate: { ok: 3600 },
   fence: { ok: true },
   cache: { ok: 1e9 },
@@ -39,7 +39,7 @@ Deno.test("grade: each failure mode scores below 1.0", () => {
   assertEquals(
     scores({
       search: { ok: 1600 },
-      db: { ok: { freshS: 8_488_777, refreshed: 10, failed: 5, bytes: 100e9 } },
+      stats: { ok: { freshS: 8_488_777, refreshed: 10, failed: 5, bytes: 100e9 } },
       curate: { ok: null },
       fence: { ok: false },
       cache: { ok: 10e9 },
@@ -57,7 +57,7 @@ Deno.test("grade: errors and empty data score 0", () => {
   assertEquals(
     scores({
       search: { error: "HTTP 500" },
-      db: { error: "connect ECONNREFUSED" },
+      stats: { error: "connect ECONNREFUSED" },
       curate: { error: "HTTP 403" },
       fence: { error: "HTTP 500" },
       cache: { error: "EACCES" },
@@ -69,7 +69,7 @@ Deno.test("grade: errors and empty data score 0", () => {
     }),
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
-  assertEquals(scores({ ...healthy, db: { ok: { freshS: null, refreshed: 0, failed: 0, bytes: 5e9 } } }), [
+  assertEquals(scores({ ...healthy, stats: { ok: { freshS: null, refreshed: 0, failed: 0, bytes: 5e9 } } }), [
     2,
     0,
     0,
@@ -86,18 +86,18 @@ Deno.test("grade: errors and empty data score 0", () => {
 });
 
 Deno.test("grade: a non-finite score throws instead of printing invalid JSON", () => {
-  assertThrows(() => grade({ ...healthy, db: { ok: { freshS: 300, refreshed: 1000, failed: 100, bytes: 0 } } }), Error, "Infinity");
+  assertThrows(() => grade({ ...healthy, stats: { ok: { freshS: 300, refreshed: 1000, failed: 100, bytes: 0 } } }), Error, "Infinity");
   assertThrows(() => grade({ ...healthy, search: { ok: NaN } }), Error, "NaN");
 });
 
-Deno.test("dbStats: a malformed DATABASE_URL error never shows the password", async () => {
-  const err = await assertRejects(() => dbStats("postgres://user:S3CRETPW@@host:notaport/db"));
-  assert(!(err as Error).message.includes("S3CRETPW"), (err as Error).message);
-});
-
-Deno.test("dbStats: a password with a bare % names the fix and hides the password", async () => {
-  const err = await assertRejects(() => dbStats("postgres://u:p%zzw@127.0.0.1:2/db"), Error, "written as %25");
-  assert(!(err as Error).message.includes("p%zzw"), (err as Error).message);
+Deno.test("parseStats: reads refresh's line, and a missing or malformed line throws", () => {
+  const line = (o: object) => `stats: ${JSON.stringify({ fresh_at: 1000, refreshed: 9, failed: 2, bytes: 5, ...o })}\n`;
+  assertEquals(parseStats(line({}), 1_300_000), { freshS: 300, refreshed: 9, failed: 2, bytes: 5 });
+  assertEquals(parseStats(line({ fresh_at: null }), 1_300_000).freshS, null);
+  for (const bad of ["", "stats: null", "stats: {", line({ failed: 10 }), line({ bytes: 0 }), line({ refreshed: "9" })]) {
+    assertThrows(() => parseStats(bad, 1_300_000), Error, "Expected telecast-refresh to log stats:");
+  }
+  assertThrows(() => parseStats(line({ fresh_at: 2000 }), 1_300_000), Error, "clock");
 });
 
 Deno.test("parseInvocationId: reads the id of telecast-web's run, and a stopped unit throws", () => {
