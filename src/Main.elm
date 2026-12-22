@@ -114,7 +114,6 @@ type alias Episode =
     , thumb : Maybe Url -- 16:9 video thumbnail (media:thumbnail)
     , coverArt : Maybe Url -- Square album art (itunes:image)
     , src : Url
-    , description : String
     , index : Int
     , durationSeconds : Maybe Int
     , publishedAt : Maybe String
@@ -154,21 +153,23 @@ init flags url key =
                 |> D.decodeValue libraryDecoder
                 |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
 
+        -- Browser.application sends no UrlChanged on load.
         ( m, cmd ) =
-            route url
-                { library = decoded
-                , key = key
-                , channel = Nothing
-                , search = Nothing
-                , episode = Nothing
-                , refreshing = Nothing
-                , discoverPending = Nothing
-                , feedSnapshot = Nothing
-                , showHistory = False
-                , playerError = Nothing
-                , position = 0
-                , remix = Nothing
-                }
+            recordPlayback <|
+                route url
+                    { library = decoded
+                    , key = key
+                    , channel = Nothing
+                    , search = Nothing
+                    , episode = Nothing
+                    , refreshing = Nothing
+                    , discoverPending = Nothing
+                    , feedSnapshot = Nothing
+                    , showHistory = False
+                    , playerError = Nothing
+                    , position = 0
+                    , remix = Nothing
+                    }
     in
     ( m
     , Cmd.batch
@@ -488,7 +489,7 @@ update msg model =
                                         ++ (feed.episodes
                                                 |> Dict.values
                                                 |> List.sortBy .index
-                                                |> List.filter (not << isLikelyShort)
+                                                |> List.filter (not << .isShort)
                                                 |> List.take 1
                                                 |> List.map (\e -> { rss = rss, episode = enrichEpisodeWith feed.channel e })
                                            )
@@ -1146,7 +1147,7 @@ viewBody model =
                         [ div [ class "rows channel-header" ]
                             [ div [ class "cols" ]
                                 [ div [ class "thumb-wrapper" ]
-                                    [ viewThumbInner (channelThumbWithFallback feed.channel.thumb feed.episodes) ]
+                                    [ viewThumb "thumb" (channelThumbWithFallback feed.channel.thumb feed.episodes) ]
                                 , div [ class "rows channel-header-info" ]
                                     [ h1 [] [ text feed.channel.title ]
                                     , div [ class "channel-header-meta" ] [ text (String.join " · " (List.filterMap identity [ feed.channel.author, channelEpisodeCount feed.channel.episodeCount feed.episodes |> Maybe.map (\c -> String.fromInt c ++ " episodes") ])) ]
@@ -1333,7 +1334,7 @@ viewEpisodeCard maybeLib maybeRss showChannel episode =
     div [ class "episode-card" ]
         [ a [ href (episodeUrl maybeRss episode.id) ]
             [ div [ class "thumb-wrapper" ]
-                [ viewThumbInner (episodeThumbnail episode)
+                [ viewThumb "thumb" (episodeThumbnail episode)
                 , case episode.durationSeconds of
                     Just seconds ->
                         let
@@ -1472,12 +1473,12 @@ displayDate raw =
         |> Maybe.withDefault raw
 
 
-viewThumbInner : Maybe Url -> Html msg
-viewThumbInner maybeUrl =
+viewThumb : String -> Maybe Url -> Html msg
+viewThumb thumbClass maybeUrl =
     case maybeUrl of
         Just url ->
             img
-                [ class "thumb"
+                [ class thumbClass
                 , src ("/proxy/thumb/" ++ Url.percentEncode (Url.toString url))
                 , A.attribute "loading" "lazy"
                 , A.attribute "decoding" "async"
@@ -1508,30 +1509,15 @@ viewChannelCard maybeLib channel =
     div [ class "channel-card" ]
         [ a [ href ("/" ++ Url.percentEncode rss) ]
             [ div [ class "thumb-wrapper" ]
-                (case displayThumb of
-                    Just url ->
-                        let
-                            urlStr =
-                                Url.toString url
-                        in
-                        [ img
-                            [ class
-                                (if String.contains "ytimg.com" urlStr then
-                                    "thumb"
+                [ viewThumb
+                    (if Maybe.map (Url.toString >> String.contains "ytimg.com") displayThumb == Just True then
+                        "thumb"
 
-                                 else
-                                    "thumb logo"
-                                )
-                            , src ("/proxy/thumb/" ++ Url.percentEncode urlStr)
-                            , A.attribute "loading" "lazy"
-                            , A.attribute "decoding" "async"
-                            ]
-                            []
-                        ]
-
-                    Nothing ->
-                        []
-                )
+                     else
+                        "thumb logo"
+                    )
+                    displayThumb
+                ]
             ]
         , div [ class "channel-info" ]
             [ div [ class "channel-title-row" ]
@@ -1593,23 +1579,10 @@ channelThumbWithFallback channelThumb episodes =
 
         Nothing ->
             let
-                allEpisodes =
-                    Dict.values episodes
-
-                nonShortsThumbs =
-                    allEpisodes
-                        |> List.filter (isLikelyShort >> not)
-                        |> List.filterMap episodeThumbnail
-
-                anyThumb =
-                    allEpisodes |> List.filterMap episodeThumbnail
+                ( shorts, others ) =
+                    List.partition .isShort (Dict.values episodes)
             in
-            case nonShortsThumbs of
-                first :: _ ->
-                    Just first
-
-                [] ->
-                    List.head anyThumb
+            List.head (List.filterMap episodeThumbnail (others ++ shorts))
 
 
 documentTitle : Model -> String
@@ -1877,28 +1850,9 @@ episodeThumbnail episode =
             episode.coverArt
 
 
-isLikelyShort : Episode -> Bool
-isLikelyShort episode =
-    if episode.isShort then
-        -- Definitive: parsed from YouTube's <link rel="alternate"> containing /shorts/
-        True
-
-    else
-        -- Fallback heuristics for older cached data or non-YouTube feeds
-        let
-            titleLower =
-                String.toLower episode.title
-
-            descLower =
-                String.toLower episode.description
-
-            shortsIndicators =
-                [ "#short", "#learnwithshorts" ]
-
-            hasIndicator text =
-                List.any (\indicator -> String.contains indicator text) shortsIndicators
-        in
-        hasIndicator titleLower || hasIndicator descLower
+hasShortTag : String -> Bool
+hasShortTag text =
+    List.any (\tag -> String.contains tag (String.toLower text)) [ "#short", "#learnwithshorts" ]
 
 
 enrichEpisodeWith : Channel -> Episode -> Episode
@@ -2088,7 +2042,6 @@ episodeDecoder =
         |> D.optional "thumb" (D.maybe urlDecoder) Nothing
         |> D.optional "coverArt" (D.maybe urlDecoder) Nothing
         |> D.required "src" urlDecoder
-        |> D.optional "description" D.string ""
         |> D.optional "index" D.int 0
         |> D.optional "durationSeconds" (D.maybe D.int) Nothing
         |> D.optional "publishedAt" (D.maybe D.string) Nothing
@@ -2165,7 +2118,6 @@ episodeEncoder episode =
         , ( "thumb", encodeMaybe (Url.toString >> E.string) episode.thumb )
         , ( "coverArt", encodeMaybe (Url.toString >> E.string) episode.coverArt )
         , ( "src", E.string (Url.toString episode.src) )
-        , ( "description", E.string episode.description )
         , ( "index", E.int episode.index )
         , ( "durationSeconds", encodeMaybe E.int episode.durationSeconds )
         , ( "publishedAt", encodeMaybe E.string episode.publishedAt )
@@ -2198,11 +2150,12 @@ urlDecoder_ str =
         trimmed =
             String.trim str
     in
-    Url.fromString trimmed
-        |> Maybe.map Just
-        |> Maybe.withDefault (Url.fromString ("https://" ++ trimmed))
-        |> Maybe.map X.succeed
-        |> Maybe.withDefault (X.fail ("Invalid URL:" ++ str))
+    case List.filterMap Url.fromString [ trimmed, "https://" ++ trimmed ] of
+        url :: _ ->
+            X.succeed url
+
+        [] ->
+            X.fail ("Invalid URL:" ++ str)
 
 
 feedDecoder : Url -> X.Decoder Feed
@@ -2227,9 +2180,25 @@ feedDecoder rss =
 youtubeFormatDecoder : Url -> X.Decoder Feed
 youtubeFormatDecoder rss =
     X.map2 Feed
-        (X.succeed (\title -> mkChannel rss title "" Nothing) |> X.requiredPath [ "title" ] (X.single X.string))
+        -- A UULF uploads playlist has the title "Videos", so its author names the channel, as in functions/_shared/rss.ts.
+        (X.succeed
+            (\playlist title author ->
+                mkChannel rss
+                    (if String.startsWith "UU" playlist && author /= "" then
+                        author
+
+                     else
+                        title
+                    )
+                    ""
+                    Nothing
+            )
+            |> X.optionalPath [ "yt:playlistId" ] (X.single X.string) ""
+            |> X.requiredPath [ "title" ] (X.single X.string)
+            |> X.optionalPath [ "author", "name" ] (X.single X.string) ""
+        )
         (X.path [ "entry" ]
-            (X.list youtubeEntryDecoder)
+            (X.list (X.oneOf [ youtubeEntryDecoder, atomEntryDecoder ]))
             |> X.map makeEpisodeDict
         )
 
@@ -2237,20 +2206,19 @@ youtubeFormatDecoder rss =
 youtubeEntryDecoder : X.Decoder Episode
 youtubeEntryDecoder =
     X.map3
-        (\( ( id, title, thumb ), ( src, desc ) ) maybePubDate isShort ->
+        (\( ( id, title, thumb ), ( src, desc ) ) maybePubDate isShortLink ->
             { id = id
             , title = title
             , thumb = thumb
             , coverArt = Nothing -- YouTube doesn't have separate cover art
             , src = src
-            , description = desc
             , index = 0
             , durationSeconds = Nothing
             , publishedAt = maybePubDate
             , season = Nothing
             , episodeNum = Nothing
             , channelTitle = Nothing
-            , isShort = isShort
+            , isShort = isShortLink || hasShortTag (title ++ " " ++ desc)
             , live = Nothing
             }
         )
@@ -2274,6 +2242,46 @@ youtubeEntryDecoder =
                 (X.single (X.stringAttr "href" |> X.map (String.contains "/shorts/")))
                 False
         )
+
+
+atomEntryDecoder : X.Decoder Episode
+atomEntryDecoder =
+    X.map4
+        (\id title links maybePubDate ->
+            let
+                hrefs rels =
+                    links |> List.filter (\( rel, _ ) -> List.member rel rels) |> List.map Tuple.second
+            in
+            -- The enclosure is the media file. Without one, the entry's page stands in, as in standardItemDecoder.
+            case hrefs [ Just "enclosure" ] ++ hrefs [ Nothing, Just "alternate" ] of
+                href :: _ ->
+                    urlDecoder_ href
+                        |> X.map
+                            (\src ->
+                                { id = id
+                                , title = title
+                                , thumb = Nothing
+                                , coverArt = Nothing
+                                , src = src
+                                , index = 0
+                                , durationSeconds = Nothing
+                                , publishedAt = maybePubDate
+                                , season = Nothing
+                                , episodeNum = Nothing
+                                , channelTitle = Nothing
+                                , isShort = hasShortTag title
+                                , live = Nothing
+                                }
+                            )
+
+                [] ->
+                    X.fail ("Expected Atom entry " ++ id ++ " to have an enclosure or alternate link, received none.")
+        )
+        (X.path [ "id" ] (X.single X.string))
+        (X.path [ "title" ] (X.single X.string))
+        (X.path [ "link" ] (X.list (X.map2 Tuple.pair (X.maybe (X.stringAttr "rel")) (X.stringAttr "href"))))
+        (X.maybe (X.path [ "published" ] (X.single X.string)))
+        |> X.andThen identity
 
 
 rssDecoder : Url -> List String -> X.Decoder Episode -> X.Decoder Feed
@@ -2376,14 +2384,13 @@ itemDecoderWith { coverArtPath, coverArtString, srcPath, srcString } =
             , thumb = thumb
             , coverArt = coverArt
             , src = src
-            , description = desc
             , index = 0
             , durationSeconds = maybeDuration
             , publishedAt = maybePubDate
             , season = Maybe.andThen identity maybeSeason
             , episodeNum = Maybe.andThen identity maybeEpNum
             , channelTitle = Nothing
-            , isShort = False
+            , isShort = hasShortTag (title ++ " " ++ desc)
             , live = Nothing
             }
 
@@ -2408,18 +2415,11 @@ itemDecoderWith { coverArtPath, coverArtString, srcPath, srcString } =
                 |> X.requiredPath srcPath (X.single (srcString |> X.andThen urlDecoder_))
                 |> X.optionalPath [ "description" ] (X.single X.string) ""
     in
-    X.oneOf
-        [ X.map4 buildEpisode
-            (coreFieldsWithId [ "guid" ] X.string)
-            durationDecoder
-            pubDateDecoder
-            seasonEpisodeDecoder
-        , X.map4 buildEpisode
-            (coreFieldsWithId srcPath srcString)
-            durationDecoder
-            pubDateDecoder
-            seasonEpisodeDecoder
-        ]
+    X.map4 buildEpisode
+        (X.oneOf [ coreFieldsWithId [ "guid" ] X.string, coreFieldsWithId srcPath srcString ])
+        durationDecoder
+        pubDateDecoder
+        seasonEpisodeDecoder
 
 
 parseDuration : String -> Maybe Int

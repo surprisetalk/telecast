@@ -58,7 +58,6 @@ sampleEpisode id =
     , thumb = Just thumbUrl
     , coverArt = Nothing
     , src = exampleUrl
-    , description = "desc " ++ id
     , index = 0
     , durationSeconds = Just 600
     , publishedAt = Just "2024-01-01T00:00:00Z"
@@ -585,6 +584,24 @@ feedDecoders =
                               ]
                             )
                         )
+        , test "feedDecoder names an uploads playlist after its author, reads an Atom feed's media links, and flags a #short tag" <|
+            \_ ->
+                [ youtubeXml
+                    |> String.replace "<title>Test YouTube Channel</title>" "<yt:playlistId>UULFabc</yt:playlistId><title>Videos</title>"
+                    |> String.replace "First YT video" "Watch #Shorts"
+                , """<feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title>
+  <entry><id>1</id><title>A</title><link href="https://b.example/1"/><link rel="enclosure" href="https://b.example/1.mp3"/></entry>
+  <entry><id>2</id><title>B</title><link rel="self" href="https://b.example/2.xml"/><link rel="alternate" href="https://b.example/2"/></entry>
+</feed>"""
+                ]
+                    |> List.map
+                        (X.run (Main.feedDecoder exampleUrl)
+                            >> Result.map (\f -> ( f.channel.title, f.episodes |> Dict.values |> List.map (\ep -> ( Url.toString ep.src, ep.isShort )) ))
+                        )
+                    |> Expect.equal
+                        [ Ok ( "YT Author", [ ( "https://www.youtube.com/embed/vid1", True ), ( "https://www.youtube.com/embed/vid2", True ) ] )
+                        , Ok ( "Blog", [ ( "https://b.example/1.mp3", False ), ( "https://b.example/2", False ) ] )
+                        ]
         , test "feedDecoder decodes a feed with no channel link or author uri, and its channel takes the fetched URL" <|
             \_ ->
                 [ "<rss version=\"2.0\"><channel><title>No link</title><item><guid>n-1</guid><title>T</title><link>https://n.example/1</link></item></channel></rss>"
