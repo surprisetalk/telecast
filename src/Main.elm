@@ -656,31 +656,34 @@ update msg model =
 
                                 Err _ ->
                                     lib
+
+                        ( next, playCmd ) =
+                            recordPlayback
+                                ( { model
+                                    | library = Ok updatedLib
+                                    , channel =
+                                        case result of
+                                            Ok feed ->
+                                                refreshShownChannel model.episode rss feed model.channel
+
+                                            Err _ ->
+                                                model.channel
+                                    , refreshing =
+                                        if refreshDone then
+                                            Nothing
+
+                                        else
+                                            Just newPending
+                                  }
+                                , Cmd.none
+                                )
                     in
-                    recordPlayback <|
-                        ( { model
-                            | library = Ok updatedLib
-                            , channel =
-                                case result of
-                                    Ok feed ->
-                                        refreshShownChannel model.episode rss feed model.channel
+                    -- NOTE: Save once, after the last feed. Alternative: save after each feed. It serializes the whole library N times per refresh.
+                    if refreshDone then
+                        withLibrary identity next
 
-                                    Err _ ->
-                                        model.channel
-                            , refreshing =
-                                if refreshDone then
-                                    Nothing
-
-                                else
-                                    Just newPending
-                          }
-                          -- NOTE: Save once, after the last feed. Alternative: save after each feed. It serializes the whole library N times per refresh.
-                        , if refreshDone then
-                            librarySaving (libraryEncoder updatedLib)
-
-                          else
-                            Cmd.none
-                        )
+                    else
+                        ( next, playCmd )
 
                 _ ->
                     ( model, Cmd.none )
@@ -737,12 +740,15 @@ refreshShownChannel playing rss feed channel =
         Just ( url, Loadable (Just (Ok shown)) ) ->
             if Url.toString url == rss then
                 let
-                    -- The playing episode stays as it is: the player restarts when its src changes and closes when the episode is gone.
-                    kept =
-                        Dict.filter (\id _ -> playing == Just id) shown.episodes
-
                     fresh =
                         Dict.map (\_ -> enrichEpisodeWith feed.channel) feed.episodes
+
+                    -- The playing episode takes its new index and keeps the rest: the player restarts when its src changes and closes when
+                    -- the episode is gone.
+                    kept =
+                        shown.episodes
+                            |> Dict.filter (\id _ -> playing == Just id)
+                            |> Dict.map (\id ep -> { ep | index = Dict.get id fresh |> Maybe.map .index |> Maybe.withDefault ep.index })
                 in
                 Just ( url, Loadable (Just (Ok { shown | episodes = Dict.union kept fresh })) )
 
