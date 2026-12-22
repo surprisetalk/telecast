@@ -373,6 +373,16 @@ navigation =
                 in
                 ( Dict.keys lib.channels, Dict.keys lib.episodes, Dict.keys lib.queue )
                     |> Expect.equal ( [ "q" ], [ "q" ], [ "b" ] )
+        , test "decodeLibrary: a history entry drops its live status, and a queued one keeps it" <|
+            \_ ->
+                let
+                    stream =
+                        sampleEpisode "s" |> (\ep -> { ep | live = Just Main.Live })
+                in
+                Main.libraryEncoder { emptyLibrary | watchHistory = [ stream ], queue = Dict.fromList [ ( "s", stream ) ] }
+                    |> Main.decodeLibrary
+                    |> Result.map (\lib -> ( List.map .live lib.watchHistory, Dict.values lib.queue |> List.map .live ))
+                    |> Expect.equal (Ok ( [ Nothing ], [ Just Main.Live ] ))
         , test "refreshShownChannel: a shown channel gains the refreshed episodes, and the playing episode keeps its src but takes its new place" <|
             \_ ->
                 let
@@ -526,16 +536,23 @@ feedDecoders =
 </rdf:RDF>"""
                     |> Result.map (\f -> ( f.channel.title, f.episodes |> Dict.values |> List.map (.src >> Url.toString) |> List.sort ))
                     |> Expect.equal (Ok ( "R", [ "https://r.example/1", "https://r.example/2" ] ))
-        , test "podcast feed: an item without an enclosure does not take the enclosure from the other items" <|
+        , test "podcast feed: an item without an enclosure does not take the enclosure from the other items, and one without a title is Untitled" <|
             \_ ->
                 X.run (Main.feedDecoder exampleUrl)
                     """<rss version="2.0"><channel>
   <title>P</title><link>https://p.example/</link>
   <item><guid>p-1</guid><title>Episode</title><link>https://p.example/page/1</link><enclosure url="https://p.example/1.mp3" length="1" type="audio/mpeg" /></item>
   <item><guid>p-2</guid><link>https://p.example/page/2</link></item>
+  <item><guid>p-3</guid><title> </title><link>https://p.example/page/3</link></item>
 </channel></rss>"""
-                    |> Result.map (.episodes >> Dict.values >> List.map (\e -> ( e.id, Url.toString e.src )) >> List.sort)
-                    |> Expect.equal (Ok [ ( "p-1", "https://p.example/1.mp3" ), ( "p-2", "https://p.example/page/2" ) ])
+                    |> Result.map (.episodes >> Dict.values >> List.map (\e -> ( e.id, e.title, Url.toString e.src )) >> List.sort)
+                    |> Expect.equal
+                        (Ok
+                            [ ( "p-1", "Episode", "https://p.example/1.mp3" )
+                            , ( "p-2", "Untitled", "https://p.example/page/2" )
+                            , ( "p-3", "Untitled", "https://p.example/page/3" )
+                            ]
+                        )
         , test "podcast feed: a padded season parses, and a bad episode number or duration decodes to Nothing" <|
             \_ ->
                 X.run (Main.feedDecoder exampleUrl)
@@ -858,6 +875,9 @@ remixTests =
                 [ 94.9, 95, 99.9, 100, 102 ]
                     |> List.map (\t -> List.map .text (Main.activeNotes t notes))
                     |> Expect.equal [ [], [ "a" ], [ "a", "b" ], [ "b" ], [] ]
+
+        -- TODO: You: approve the removal of the next test, which repeats the player test and the YouTube start and end test.
+        -- 1. Move its fractional bounds (#t=90.5,150.2, and YouTube bounds widened to whole seconds) into those two tests, then delete it.
         , test "the clip range reaches media as a fragment and YouTube as start and end" <|
             \_ ->
                 case remixParse "src=https%3A%2F%2Fex.example.com%2Fa.mp4&t=90.5,150.2" of

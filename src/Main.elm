@@ -1957,8 +1957,9 @@ recordPlayback ( model, cmd ) =
                 withoutDup =
                     List.filter (\e -> e.id /= episode.id) lib.watchHistory
 
+                -- NOTE: History drops the live status, because nothing updates a stored entry after the stream ends. Alternative: refresh history entries from the feed. An ended item leaves the feed, so there is nothing to read.
                 newHistory =
-                    (episode :: withoutDup) |> List.take 50
+                    ({ episode | live = Nothing } :: withoutDup) |> List.take 50
 
                 newLib =
                     { lib | watchHistory = newHistory, watched = Set.insert episode.id lib.watched }
@@ -2077,7 +2078,7 @@ libraryDecoder =
         |> D.required "episodes" (D.dict (D.dict episodeDecoder))
         |> D.optional "queue" (D.dict episodeDecoder) Dict.empty
         |> D.optional "watched" (D.list D.string |> D.map Set.fromList) Set.empty
-        |> D.optional "watchHistory" (D.list episodeDecoder) []
+        |> D.optional "watchHistory" (D.list (D.map (\ep -> { ep | live = Nothing }) episodeDecoder)) []
         |> D.optional "discover"
             (D.list
                 (D.map2 DiscoverEpisode
@@ -2488,7 +2489,7 @@ itemDecoderWith { coverArtPath, coverArtString, srcPath, srcString } =
         coreFieldsWithId idPath idDecoder_ =
             X.succeed (\a b c d e f -> ( ( a, b, c ), ( d, e, f ) ))
                 |> X.requiredPath idPath (X.single idDecoder_)
-                |> X.optionalPath [ "title" ] (X.single X.string) "Untitled"
+                |> X.optionalPath [ "title" ] (X.single X.string) ""
                 |> X.possiblePath [ "media:thumbnail" ] (X.single (X.stringAttr "url" |> X.andThen urlDecoder_))
                 |> X.possiblePath coverArtPath (X.single (coverArtString |> X.andThen urlDecoder_))
                 |> X.requiredPath srcPath (X.single (srcString |> X.andThen urlDecoder_))
@@ -2520,7 +2521,20 @@ parseDuration str =
 makeEpisodeDict : List Episode -> Dict Id Episode
 makeEpisodeDict episodes =
     episodes
-        |> List.indexedMap (\i ep -> ( ep.id, { ep | index = i } ))
+        |> List.indexedMap
+            (\i ep ->
+                ( ep.id
+                , { ep
+                    | index = i
+                    , title =
+                        if String.isEmpty (String.trim ep.title) then
+                            "Untitled"
+
+                        else
+                            ep.title
+                  }
+                )
+            )
         |> Dict.fromList
 
 
