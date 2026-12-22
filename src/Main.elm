@@ -309,7 +309,20 @@ update msg model =
         SearchEditing query ->
             case model.search of
                 Just searchState ->
-                    ( { model | search = Just { searchState | query = query } }
+                    ( { model
+                        | search =
+                            Just
+                                { searchState
+                                    | query = query
+                                    , results =
+                                        -- No request has answered this query yet, so an empty list is not "no channels".
+                                        if searchState.results == Loadable (Just (Ok [])) && String.length (String.trim query) >= 2 then
+                                            Loadable Nothing
+
+                                        else
+                                            searchState.results
+                                }
+                      }
                     , Cmd.batch
                         [ Nav.replaceUrl model.key ("/?q=" ++ Url.percentEncode query)
                         , Process.sleep 600 |> Task.perform (always (SearchDebounced query))
@@ -421,14 +434,7 @@ update msg model =
             ( model, Cmd.none )
 
         ChannelUnsubscribing channelId ->
-            withLibrary
-                (\lib ->
-                    { lib
-                        | channels = Dict.remove channelId lib.channels
-                        , episodes = Dict.remove channelId lib.episodes
-                    }
-                )
-                model
+            withLibrary (unsubscribeChannel channelId) model
 
         EpisodeQueued episode ->
             let
@@ -759,6 +765,19 @@ refreshShownChannel playing rss feed channel =
             channel
 
 
+
+-- NOTE: Unsubscribing also drops the channel's queued episodes, hand-queued ones included. Alternative: keep them. Auto-queued episodes of a dropped channel then fill My Feed.
+
+
+unsubscribeChannel : String -> Library -> Library
+unsubscribeChannel rss lib =
+    { lib
+        | channels = Dict.remove rss lib.channels
+        , episodes = Dict.remove rss lib.episodes
+        , queue = Dict.diff lib.queue (Dict.get rss lib.episodes |> Maybe.withDefault Dict.empty)
+    }
+
+
 refreshChannel : String -> Feed -> Library -> Library
 refreshChannel rss feed lib =
     let
@@ -781,12 +800,25 @@ refreshChannel rss feed lib =
                             not (Dict.member epId existingEpisodes)
                                 && not (Set.member epId lib.watched)
                         )
+
+        -- A queued live episode follows the feed: pending goes live, and an ended stream leaves.
+        queued =
+            lib.queue
+                |> Dict.filter (\epId ep -> ep.live == Nothing || Dict.member epId enrichedFeedEpisodes || not (Dict.member epId existingEpisodes))
+                |> Dict.map
+                    (\epId ep ->
+                        if ep.live == Nothing then
+                            ep
+
+                        else
+                            Dict.get epId enrichedFeedEpisodes |> Maybe.withDefault ep
+                    )
     in
     -- A late response for a channel unsubscribed mid-refresh must not bring its episodes back.
     if Dict.member rss lib.channels then
         { lib
             | episodes = Dict.insert rss enrichedFeedEpisodes lib.episodes
-            , queue = Dict.union newEpisodes lib.queue
+            , queue = Dict.union newEpisodes queued
         }
 
     else
@@ -2456,7 +2488,7 @@ itemDecoderWith { coverArtPath, coverArtString, srcPath, srcString } =
         coreFieldsWithId idPath idDecoder_ =
             X.succeed (\a b c d e f -> ( ( a, b, c ), ( d, e, f ) ))
                 |> X.requiredPath idPath (X.single idDecoder_)
-                |> X.requiredPath [ "title" ] (X.single X.string)
+                |> X.optionalPath [ "title" ] (X.single X.string) "Untitled"
                 |> X.possiblePath [ "media:thumbnail" ] (X.single (X.stringAttr "url" |> X.andThen urlDecoder_))
                 |> X.possiblePath coverArtPath (X.single (coverArtString |> X.andThen urlDecoder_))
                 |> X.requiredPath srcPath (X.single (srcString |> X.andThen urlDecoder_))

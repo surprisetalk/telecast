@@ -333,6 +333,46 @@ navigation =
                     |> .queue
                     |> Dict.keys
                     |> Expect.equal [ "r0", "r1", "r2" ]
+        , test "refreshChannel: a queued live episode goes live with its feed and leaves when the stream ends" <|
+            \_ ->
+                let
+                    rss =
+                        Url.toString exampleUrl
+
+                    stream status =
+                        sampleEpisode "s" |> (\ep -> { ep | live = Just status })
+
+                    feedOf eps =
+                        { sampleFeed | episodes = eps |> List.map (\ep -> ( ep.id, ep )) |> Dict.fromList }
+
+                    step eps ( lib, seen ) =
+                        let
+                            next =
+                                Main.refreshChannel rss (feedOf eps) lib
+                        in
+                        ( next, seen ++ [ next.queue |> Dict.map (\_ -> .live) |> Dict.toList ] )
+                in
+                [ [ stream Main.Pending, sampleEpisode "v" ], [ stream Main.Live, sampleEpisode "v" ], [ sampleEpisode "v" ] ]
+                    |> List.foldl step ( { emptyLibrary | channels = Dict.fromList [ ( rss, sampleChannel ) ] }, [] )
+                    |> Tuple.second
+                    |> Expect.equal
+                        [ [ ( "s", Just Main.Pending ), ( "v", Nothing ) ]
+                        , [ ( "s", Just Main.Live ), ( "v", Nothing ) ]
+                        , [ ( "v", Nothing ) ]
+                        ]
+        , test "unsubscribeChannel: the channel's queued episodes leave, and another channel's stay" <|
+            \_ ->
+                let
+                    lib =
+                        Main.unsubscribeChannel "r"
+                            { emptyLibrary
+                                | channels = Dict.fromList [ ( "r", sampleChannel ), ( "q", sampleChannel ) ]
+                                , episodes = Dict.fromList [ ( "r", Dict.fromList [ ( "a", sampleEpisode "a" ) ] ), ( "q", Dict.empty ) ]
+                                , queue = Dict.fromList [ ( "a", sampleEpisode "a" ), ( "b", sampleEpisode "b" ) ]
+                            }
+                in
+                ( Dict.keys lib.channels, Dict.keys lib.episodes, Dict.keys lib.queue )
+                    |> Expect.equal ( [ "q" ], [ "q" ], [ "b" ] )
         , test "refreshShownChannel: a shown channel gains the refreshed episodes, and the playing episode keeps its src but takes its new place" <|
             \_ ->
                 let
@@ -492,7 +532,7 @@ feedDecoders =
                     """<rss version="2.0"><channel>
   <title>P</title><link>https://p.example/</link>
   <item><guid>p-1</guid><title>Episode</title><link>https://p.example/page/1</link><enclosure url="https://p.example/1.mp3" length="1" type="audio/mpeg" /></item>
-  <item><guid>p-2</guid><title>Announcement</title><link>https://p.example/page/2</link></item>
+  <item><guid>p-2</guid><link>https://p.example/page/2</link></item>
 </channel></rss>"""
                     |> Result.map (.episodes >> Dict.values >> List.map (\e -> ( e.id, Url.toString e.src )) >> List.sort)
                     |> Expect.equal (Ok [ ( "p-1", "https://p.example/1.mp3" ), ( "p-2", "https://p.example/page/2" ) ])
