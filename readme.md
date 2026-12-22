@@ -26,7 +26,9 @@ npx elm make src/Main.elm --optimize --output=public/elm.js
 deno task serve         # http://127.0.0.1:8047
 ```
 
-The database starts empty. Seed channels, feature the picks in `scripts/curation.json`, then refresh feeds every 5 minutes, e.g. from cron:
+The database starts empty, and `scripts/curation.json` lists telecast.company's picks. `curate.ts` fails on an id with no channel row, so
+after you seed, replace `priority` with `channel_id` values from your `channel` table. Then feature them and refresh feeds every 5 minutes,
+e.g. from cron:
 
 ```bash
 deno run --env-file=.env --allow-net --allow-env --allow-read scripts/seed.ts
@@ -39,7 +41,7 @@ it with systemd `IPAddressDeny`; claude.md describes the fence.
 
 ## local dev
 
-prereqs: `postgresql`, `postgresql-client`, `postgresql-contrib`, `deno`, `node`
+prereqs: `postgresql`, `postgresql-client`, `postgresql-contrib`, `deno`, `node`, `go`, `jq`
 
 `.env`: `.env.example`
 
