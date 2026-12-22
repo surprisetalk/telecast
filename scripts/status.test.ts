@@ -1,6 +1,5 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
-  atJournalCap,
   backupAgeS,
   cacheBytes,
   countBusy,
@@ -179,11 +178,6 @@ Deno.test("backupAgeS: a missing file is null and a future mtime throws", () => 
   assertEquals(backupAgeS(null, 1e12), null);
   assertEquals(backupAgeS(1e12 - 5000, 1e12), 5);
   assertThrows(() => backupAgeS(1e12 + 1e7, 1e12), Error, "clock");
-});
-
-Deno.test("atJournalCap: a full read may have lost older lines", () => {
-  assertEquals(atJournalCap("a\n".repeat(499_999)), false);
-  assertEquals(atJournalCap("a\n".repeat(500_000)), true);
 });
 
 Deno.test("parseMemory: reads MemoryPeak and MemoryMax, and an unset value throws", () => {

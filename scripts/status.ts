@@ -230,7 +230,7 @@ export function backupAgeS(mtimeMs: number | null, nowMs: number): number | null
 
 export async function run(cmd: string, args: string[]): Promise<string> {
   const out = await new Deno.Command(cmd, { args, signal: AbortSignal.timeout(PROBE_MS) }).output();
-  // journalctl --grep exits 1 with no output when nothing matches. The caller's parser names that case.
+  // journalctl --grep exits 1 with no output when nothing matches. The caller's parser names that case, and countBusy reads it as 0.
   const noMatch = out.code === 1 && out.stderr.length === 0 && args.some((a) => a.startsWith("--grep="));
   if (!out.success && !noMatch) {
     throw new Error(
@@ -248,13 +248,6 @@ export function httpsRemote(url: string): string {
     throw new Error(`Expected origin at git@github.com:<owner>/<repo>, received ${JSON.stringify(url.trim())}. Check the origin remote.`);
   }
   return `https://github.com/${m[1]}`;
-}
-
-// The journal may hold many lines. Cap the read, and crash at the cap instead of counting a partial window.
-const JOURNAL_LINES = 500_000;
-// journalctl --lines keeps the newest N lines. N lines back means older lines may be missing.
-export function atJournalCap(text: string): boolean {
-  return text.split("\n").filter((l) => l !== "").length >= JOURNAL_LINES;
 }
 
 // The line that refresh.ts logs at the end of each run.
@@ -376,21 +369,17 @@ if (import.meta.main) {
       ]);
       return { head: head.trim(), origin: main, startS: parseStartS(startS), reflogS: reflog };
     }),
-    measured("reading the telecast-web journal for the past hour", async () => {
-      const text = await run("journalctl", [
-        "--unit=telecast-web.service",
-        "--since=-1h",
-        `--lines=${JOURNAL_LINES}`,
-        "--output=cat",
-        "--no-pager",
-      ]);
-      if (atJournalCap(text)) {
-        throw new Error(
-          `Expected under ${JOURNAL_LINES} telecast-web journal lines since -1h, received more. Lower the log volume of telecast-web.`,
-        );
-      }
-      return countBusy(text);
-    }),
+    measured("reading the telecast-web journal for the past hour", async () =>
+      countBusy(
+        await run("journalctl", [
+          "_SYSTEMD_UNIT=telecast-web.service",
+          "--since=-1h",
+          "--grep=^busy:",
+          "--output=cat",
+          "--quiet",
+          "--no-pager",
+        ]),
+      )),
     measured("reading nightly.dump", async () => {
       let stat: Deno.FileInfo;
       try {
