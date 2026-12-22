@@ -72,10 +72,16 @@ Deno.test("server: a request past the memory budget gets a 503 Busy and one busy
     const get = (url: string) => fetch(`${server.base}/proxy/rss/${encodeURIComponent(url)}`);
     const held = [...Array.from({ length: 7 }, (_, i) => get(up.url(i, 40e6))), get(up.url(7, 0.4e6))];
     await up.sentAll(8);
-    // The proxy still holds the last chunks in flight when the upstream has sent them.
-    await new Promise((r) => setTimeout(r, 300));
-    const busy = await get(up.url(8, 40e6));
-    assertEquals(busy.status, 503);
+    // The proxy may still have chunks in flight when the upstream has sent them. Nothing listens on port 1, so a request that comes before
+    // the budget is full fails at once and frees its slot.
+    let busy = await get("http://127.0.0.1:1/");
+    for (const t0 = performance.now(); busy.status !== 503; busy = await get("http://127.0.0.1:1/")) {
+      const body = await busy.text();
+      if (performance.now() - t0 > 10_000) {
+        throw new Error(`Expected 503 once 8 feeds fill the budget, received ${busy.status} after 10 s: ${body}`);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
     assertMatch(await busy.text(), /^Busy: 8 feeds and thumbs are loading and use 175\d of 1753 MB\. Retry in a few seconds\.$/);
     // The YouTube resolver swallows the first rejection and fetches again. This request still logs one busy: line.
     const youtube = await get("https://www.youtube.com/channel/UCbusyprobe0000000000000");
