@@ -81,6 +81,9 @@ type Checker = (x: unknown) => string | null;
 const nonNull = (x: unknown, c: Checker): string | null => (x === null || x === undefined ? null : c(x));
 const text: Checker = (x) =>
   nonNull(x, (v) => typeof v === "string" && v.includes("\0") ? "a NUL byte, which postgres text cannot hold" : null);
+// channel_id and episode_id are btree keys, and postgres rejects an index entry past about 2.7 kB.
+const MAX_KEY_CHARS = 500;
+const key: Checker = (x) => text(x) ?? (String(x).length > MAX_KEY_CHARS ? `a key of ${String(x).length} characters` : null);
 const textList: Checker = (x) => nonNull(x, (v) => (v as unknown[]).map(text).find((r) => r !== null) ?? null);
 const bool: Checker = () => null;
 const intWithin = (max: number): Checker => (x) =>
@@ -96,7 +99,7 @@ const timestamp: Checker = (x) =>
   });
 
 const channelChecks = {
-  channel_id: text,
+  channel_id: key,
   rss: text,
   title: text,
   description: text,
@@ -112,7 +115,7 @@ const channelChecks = {
 
 const episodeChecks = {
   channel_id: text,
-  episode_id: text,
+  episode_id: key,
   title: text,
   description: text,
   thumb: text,

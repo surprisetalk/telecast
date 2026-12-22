@@ -254,7 +254,9 @@ function inferAllTags(channelInfo: Channel, episodes: Episode[]): string[] {
 
   if (channelInfo.categories) {
     const slugs = channelInfo.categories.map((s) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
-    tags.push(...slugs.filter(Boolean));
+    // NOTE: Drop a category slug over 100 characters from the tags, because postgres rejects a channel_tags_idx entry past about 2.7 kB
+    // and that rejects the whole run. Alternative: reject the feed. It loses every episode for one bad category.
+    tags.push(...slugs.filter((s) => s && s.length <= 100));
   } else tags.push(...inferKeywordTags(episodes));
 
   if (episodes.some((e) => e.src_type?.startsWith("video/"))) tags.push("video");
@@ -282,7 +284,6 @@ type Failure = { channel: Due; msg: string; http: boolean };
 export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channels: readonly Due[]): Promise<void> {
   const total = channels.length;
   let started = 0;
-  let succeeded = 0;
   const failures: Failure[] = [];
   const hosts = new Map<string, { fetches: number; httpErrors: number }>();
   // The schema allows `https://` alone. Its fetch throws and is recorded like any other fetch error.
@@ -429,7 +430,6 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
         `;
     });
 
-    succeeded++;
     console.log(`[${index}/${total}] ✓ ${shortUrl} (${episodes.length} episodes)`);
   });
 
@@ -477,7 +477,7 @@ export async function refreshChannels(sql: db.Sql, fetcher: typeof fetch, channe
           `;
   }
 
-  console.log(`\nDone: ${succeeded} succeeded, ${failures.length} failed`);
+  console.log(`\nDone: ${total - failures.length} succeeded, ${failures.length} failed`);
 }
 
 // scripts/status.ts reads this from the journal, because the scan of every channel row is too slow for a status check.

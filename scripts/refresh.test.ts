@@ -157,7 +157,14 @@ Deno.test("refreshChannels", async (t) => {
     // One INSERT ... ON CONFLICT cannot touch the same row twice, so a repeated guid made postgres reject the whole run.
     const dup =
       `<item><title>Dup</title><guid>g1</guid><enclosure url="https://dup.example.org/1.mp3" type="audio/mpeg" length="1"/></item>`;
+    // Random, because postgres compresses repeated text until it fits an index entry.
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(3000)), (b) => b.toString(16)).join("");
     const bad: Record<string, [string, string]> = {
+      longVideoId: [
+        `<feed><yt:channelId>UCx</yt:channelId><title>T</title><entry><yt:videoId>${random}</yt:videoId></entry></feed>`,
+        "episode_id",
+      ],
+      longLink: [RSS.replace("https://good.example.org/</link>", `https://good.example.org/${random}</link>`), "channel_id"],
       nulParserError: [`<rss><a ${nul}`, "readTagExp"],
       durationTooBig: [item("<itunes:duration>99999999999</itunes:duration>"), "duration_seconds"],
       seasonTooBig: [item("<itunes:season>99999999999</itunes:season>"), "season"],
@@ -176,6 +183,7 @@ Deno.test("refreshChannels", async (t) => {
       objectThumb: [RSS.replace("</title><link>", "</title><image><url><a>x</a></url></image><link>"), "URL string"],
     };
     const ok: Record<string, string> = {
+      okLongCategory: RSS.replace("</title><link>", `</title><itunes:category text="${random}"/><link>`),
       okFloat: item("<itunes:duration>1.5</itunes:duration>"),
       okInfinity: item("<itunes:duration>Infinity</itunes:duration>"),
       okLong: item(`<description>${Array.from({ length: 200_000 }, (_, i) => "w" + i.toString(36) + "x").join(" ")}</description>`),
