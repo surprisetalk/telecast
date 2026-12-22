@@ -92,6 +92,11 @@
         }
       });
 
+      // The storage event fires only in the other tabs, so each tab saves on top of the latest library.
+      window.addEventListener("storage", (event) => {
+        if (event.key === KEY && event.newValue !== null) app.ports.libraryChanged.send(JSON.parse(event.newValue));
+      });
+
       document.addEventListener("keydown", (event) => {
         // A focused control and a browser shortcut (Alt/Cmd+Arrow is Back/Forward) keep their own keys.
         if (event.altKey || event.ctrlKey || event.metaKey) return;

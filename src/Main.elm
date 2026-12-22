@@ -29,6 +29,9 @@ import Xml.Decode as X
 port librarySaving : E.Value -> Cmd msg
 
 
+port libraryChanged : (D.Value -> msg) -> Sub msg
+
+
 
 -- TYPES
 
@@ -145,19 +148,20 @@ main =
 -- INIT
 
 
+decodeLibrary : D.Value -> Result String Library
+decodeLibrary =
+    D.decodeValue libraryDecoder
+        >> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
+
+
 init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
 init flags url key =
     let
-        decoded =
-            flags
-                |> D.decodeValue libraryDecoder
-                |> Result.mapError (\e -> "Expected the saved library in localStorage to decode, received: " ++ D.errorToString e ++ ". Clear the LIBRARY key in localStorage to start over.")
-
         -- Browser.application sends no UrlChanged on load.
         ( m, cmd ) =
             recordPlayback <|
                 route url
-                    { library = decoded
+                    { library = decodeLibrary flags
                     , key = key
                     , channel = Nothing
                     , search = Nothing
@@ -186,26 +190,29 @@ init flags url key =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Browser.Events.onKeyDown
-        (D.field "key" D.string
-            |> D.andThen
-                (\key ->
-                    D.map4 (\tag alt ctrl meta -> tag == "INPUT" || tag == "TEXTAREA" || alt || ctrl || meta)
-                        (D.at [ "target", "tagName" ] D.string)
-                        (D.field "altKey" D.bool)
-                        (D.field "ctrlKey" D.bool)
-                        (D.field "metaKey" D.bool)
-                        |> D.andThen
-                            (\ignored ->
-                                -- A focused field and a browser shortcut (Ctrl+K, Ctrl+J) keep their own keys, as in public/index.html.
-                                if ignored then
-                                    D.fail "ignore"
+    Sub.batch
+        [ libraryChanged LibraryChanged
+        , Browser.Events.onKeyDown
+            (D.field "key" D.string
+                |> D.andThen
+                    (\key ->
+                        D.map4 (\tag alt ctrl meta -> tag == "INPUT" || tag == "TEXTAREA" || alt || ctrl || meta)
+                            (D.at [ "target", "tagName" ] D.string)
+                            (D.field "altKey" D.bool)
+                            (D.field "ctrlKey" D.bool)
+                            (D.field "metaKey" D.bool)
+                            |> D.andThen
+                                (\ignored ->
+                                    -- A focused field and a browser shortcut (Ctrl+K, Ctrl+J) keep their own keys, as in public/index.html.
+                                    if ignored then
+                                        D.fail "ignore"
 
-                                else
-                                    D.succeed (KeyPressed key)
-                            )
-                )
-        )
+                                    else
+                                        D.succeed (KeyPressed key)
+                                )
+                    )
+            )
+        ]
 
 
 
@@ -227,6 +234,7 @@ type Msg
     | FeaturedFetched (Result String (List Channel))
     | DiscoverFeedFetched Url (Result String Feed)
     | MaybeRefreshDiscover (List Channel) Time.Posix
+    | LibraryChanged D.Value
     | LinkClicked Browser.UrlRequest
     | UrlChanged Url
     | RefreshFeeds
@@ -586,6 +594,9 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
+        LibraryChanged saved ->
+            ( { model | library = decodeLibrary saved }, Cmd.none )
+
         LinkClicked (Browser.Internal url) ->
             ( model
             , Nav.pushUrl model.key (Url.toString url)
@@ -646,22 +657,30 @@ update msg model =
                                 Err _ ->
                                     lib
                     in
-                    ( { model
-                        | library = Ok updatedLib
-                        , refreshing =
-                            if refreshDone then
-                                Nothing
+                    recordPlayback <|
+                        ( { model
+                            | library = Ok updatedLib
+                            , channel =
+                                case result of
+                                    Ok feed ->
+                                        refreshShownChannel model.episode rss feed model.channel
 
-                            else
-                                Just newPending
-                      }
-                      -- NOTE: Save once, after the last feed. Alternative: save after each feed. It serializes the whole library N times per refresh.
-                    , if refreshDone then
-                        librarySaving (libraryEncoder updatedLib)
+                                    Err _ ->
+                                        model.channel
+                            , refreshing =
+                                if refreshDone then
+                                    Nothing
 
-                      else
-                        Cmd.none
-                    )
+                                else
+                                    Just newPending
+                          }
+                          -- NOTE: Save once, after the last feed. Alternative: save after each feed. It serializes the whole library N times per refresh.
+                        , if refreshDone then
+                            librarySaving (libraryEncoder updatedLib)
+
+                          else
+                            Cmd.none
+                        )
 
                 _ ->
                     ( model, Cmd.none )
@@ -710,6 +729,28 @@ update msg model =
 
                 _ ->
                     ( model, Cmd.none )
+
+
+refreshShownChannel : Maybe Id -> String -> Feed -> Maybe ( Url, Loadable Feed ) -> Maybe ( Url, Loadable Feed )
+refreshShownChannel playing rss feed channel =
+    case channel of
+        Just ( url, Loadable (Just (Ok shown)) ) ->
+            if Url.toString url == rss then
+                let
+                    -- The playing episode stays as it is: the player restarts when its src changes and closes when the episode is gone.
+                    kept =
+                        Dict.filter (\id _ -> playing == Just id) shown.episodes
+
+                    fresh =
+                        Dict.map (\_ -> enrichEpisodeWith feed.channel) feed.episodes
+                in
+                Just ( url, Loadable (Just (Ok { shown | episodes = Dict.union kept fresh })) )
+
+            else
+                channel
+
+        _ ->
+            channel
 
 
 refreshChannel : String -> Feed -> Library -> Library

@@ -333,6 +333,29 @@ navigation =
                     |> .queue
                     |> Dict.keys
                     |> Expect.equal [ "r0", "r1", "r2" ]
+        , test "refreshShownChannel: a shown channel gains the refreshed episodes, and the playing episode keeps its src" <|
+            \_ ->
+                let
+                    moved ep =
+                        { ep | src = thumbUrl }
+
+                    shown =
+                        Just ( exampleUrl, Main.Loadable (Just (Ok { sampleFeed | episodes = Dict.fromList [ ( "a", sampleEpisode "a" ) ] })) )
+
+                    fresh =
+                        { sampleFeed | episodes = Dict.fromList [ ( "a", moved (sampleEpisode "a") ), ( "b", sampleEpisode "b" ) ] }
+
+                    srcs channel =
+                        case channel of
+                            Just ( _, Main.Loadable (Just (Ok feed)) ) ->
+                                Dict.map (\_ -> .src) feed.episodes |> Dict.toList
+
+                            _ ->
+                                []
+                in
+                [ Url.toString exampleUrl, "https://other.example/feed" ]
+                    |> List.map (\rss -> Main.refreshShownChannel (Just "a") rss fresh shown |> srcs)
+                    |> Expect.equal [ [ ( "a", exampleUrl ), ( "b", exampleUrl ) ], [ ( "a", exampleUrl ) ] ]
         ]
 
 

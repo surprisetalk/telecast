@@ -108,4 +108,5 @@ reads), `functions/_shared/youtube.ts` (channel-URL → feed-URL resolution, sha
 
 ### Ports
 
-The library arrives from localStorage as the init flags. One outgoing port, `librarySaving`, persists it on change.
+The library arrives from localStorage as the init flags. `librarySaving` persists it on change, and `libraryChanged` brings in another tab's
+save.
