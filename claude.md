@@ -78,6 +78,13 @@ out; `deno task status` reads that line from the journal of the running unit and
 rest, because Deno cannot end a response to a client that stops reading. Cloudflare replaces an origin's 502 or 504 with its own page, so a
 handler answers a failure with 500, or with 503 when it is busy.
 
+### HTTP caching
+
+server.ts answers the page with `no-cache` and links `elm.js` and `style.css` as `?v=<hash of public/>`, which are immutable for a year.
+Each other file in `public/` lasts an hour. One Cache Rule on each zone (`telecast.company`, `telecast.horse`) caches `/proxy/thumb/`,
+because Cloudflare caches by file extension and many thumb URLs have none: eligible for cache, edge TTL `bypass_by_default`, browser TTL
+`respect_origin`. `/search` stays uncached, because the status check grades it through Cloudflare.
+
 ### Search
 
 Full-text search uses PostgreSQL `websearch_to_tsquery`. Special syntax: `tag:{tag_name}` filters channels by tag membership (channels have

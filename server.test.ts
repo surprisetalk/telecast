@@ -34,7 +34,23 @@ Deno.test("server: serves the app, app routes, and a resized thumb, with no data
   );
   try {
     const base = server.base;
-    const index = await Deno.readTextFile(`${ROOT}/public/index.html`);
+    const home = await fetch(base);
+    assertEquals(home.headers.get("cache-control"), "no-cache");
+    const index = await home.text();
+    // Without ?v= the page is the file in public/, so the server changes nothing else in it.
+    assertEquals(index.replaceAll(/\?v=[0-9a-f]{16}/g, ""), await Deno.readTextFile(`${ROOT}/public/index.html`));
+    const [, version] = index.match(/"\/style\.css\?v=([0-9a-f]{16})"/)!;
+    assertStringIncludes(index, `"/elm.js?v=${version}"`);
+    const cached = async (path: string) => {
+      const res = await fetch(base + path);
+      await res.body?.cancel();
+      return [path, res.status, res.headers.get("cache-control")];
+    };
+    const live = `/style.css?v=${version}`;
+    assertEquals(await cached(live), [live, 200, "public, max-age=31536000, immutable"]);
+    for (const path of ["/style.css", "/style.css?v=old", "/manifest.json"]) {
+      assertEquals(await cached(path), [path, 200, "public, max-age=3600"]);
+    }
     for (const path of ["/", "/episode/x", "/remix?src=http%3A%2F%2Fa.example%2Fa.mp4&t=1,2"]) {
       const res = await fetch(base + path);
       assertEquals([path, res.status, await res.text()], [path, 200, index]);
