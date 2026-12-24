@@ -1,5 +1,6 @@
 import db from "postgres";
 import { encodeHex } from "@std/encoding/hex";
+import { eTag, ifNoneMatch } from "@std/http/etag";
 import { serveDir } from "@std/http/file-server";
 import { diskCache, sweep } from "./functions/_shared/cache.ts";
 import * as rss from "./functions/_shared/rss.ts";
@@ -64,13 +65,25 @@ const PUBLIC = `${import.meta.dirname}/public`;
 // NOTE: One version covers every file in public/, and the page links elm.js and style.css with it, so a deploy never pairs a new page with
 // an old elm.js. Cloudflare raised their browser lifetime to 4 hours. Alternative: a hash per file. It keeps style.css cached when only
 // elm.js changes, but costs a manifest.
-const files = [...Deno.readDirSync(PUBLIC)].map((f) => f.name).sort();
+// NOTE: The live version answers from the bytes it hashed. Alternative: read the file on each request. The server runs from a working
+// clone, so an edit to public/ would then reach browsers as immutable under a version that a revert brings back.
+const files = [...Deno.readDirSync(PUBLIC)].map((f) => f.name).sort().map((f) => [`/${f}`, Deno.readFileSync(`${PUBLIC}/${f}`)] as const);
+const LINKED = { "/elm.js": "text/javascript; charset=UTF-8", "/style.css": "text/css; charset=UTF-8" };
 const VERSION = encodeHex(
-  await crypto.subtle.digest("SHA-256", await new Blob(files.map((f) => Deno.readFileSync(`${PUBLIC}/${f}`))).arrayBuffer()),
+  await crypto.subtle.digest("SHA-256", await new Blob(files.map(([, bytes]) => bytes)).arrayBuffer()),
 ).slice(0, 16);
 const INDEX = Deno.readTextFileSync(`${PUBLIC}/index.html`).replace(/"(\/(?:elm\.js|style\.css))"/g, `"$1?v=${VERSION}"`);
 // no-cache: a browser asks on each visit, so it always gets the page that names the live version.
-const page = () => new Response(INDEX, { headers: { "content-type": "text/html; charset=UTF-8", "cache-control": "no-cache" } });
+const INDEX_TAG = await eTag(INDEX, { weak: true });
+const page = (req: Request) => {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+  }
+  const headers = { "content-type": "text/html; charset=UTF-8", "cache-control": "no-cache", etag: INDEX_TAG };
+  return ifNoneMatch(req.headers.get("if-none-match"), INDEX_TAG)
+    ? new Response(INDEX, { headers })
+    : new Response(null, { status: 304, headers });
+};
 
 export default {
   async fetch(req) {
@@ -165,16 +178,19 @@ export default {
         }));
     }
     // A channel page is /{percent-encoded feed URL}. serveDir would answer it 301, because the decoded path holds "//".
-    if (pathname === "/" || pathname === "/index.html" || /^\/https?(%3A|:)/i.test(pathname)) return page();
+    if (pathname === "/" || pathname === "/index.html" || /^\/https?(%3A|:)/i.test(pathname)) return page(req);
     // No file name in public/ passes 255 bytes, and a longer one makes Deno's stat throw, which serveDir turns into a 500.
     if (path.split("/").some((seg) => new TextEncoder().encode(seg).length > 255)) return new Response("Not Found", { status: 404 });
-    const res = await serveDir(req, { fsRoot: PUBLIC, quiet: true });
-    // Only the live version is immutable. An old page's ?v= gets today's file, and pinning that would keep the wrong bytes for a year.
-    if (res.ok || res.status === 304) {
-      res.headers.set("cache-control", searchParams.get("v") === VERSION ? "public, max-age=31536000, immutable" : "public, max-age=3600");
+    const linked = files.find(([name]) => name === pathname);
+    if (linked && pathname in LINKED && searchParams.get("v") === VERSION && (req.method === "GET" || req.method === "HEAD")) {
+      return new Response(linked[1], {
+        headers: { "content-type": LINKED[pathname as keyof typeof LINKED], "cache-control": "public, max-age=31536000, immutable" },
+      });
     }
+    const res = await serveDir(req, { fsRoot: PUBLIC, quiet: true });
+    if (res.ok || res.status === 304) res.headers.set("cache-control", "public, max-age=3600");
     // Elm pushes paths like /remix and /history, so a missing path without a file extension is an app route.
-    if (res.status === 404 && !pathname.split("/").pop()!.includes(".")) return page();
+    if (res.status === 404 && !pathname.split("/").pop()!.includes(".")) return page(req);
     return res;
   },
 } satisfies Deno.ServeDefaultExport;

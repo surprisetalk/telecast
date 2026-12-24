@@ -37,6 +37,10 @@ Deno.test("server: serves the app, app routes, and a resized thumb, with no data
     const home = await fetch(base);
     assertEquals(home.headers.get("cache-control"), "no-cache");
     const index = await home.text();
+    const again = await fetch(base, { headers: { "if-none-match": home.headers.get("etag")! } });
+    assertEquals([again.status, await again.text()], [304, ""]);
+    const post = await fetch(base, { method: "POST" });
+    assertEquals([post.status, await post.text()], [405, "Method Not Allowed"]);
     // Without ?v= the page is the file in public/, so the server changes nothing else in it.
     assertEquals(index.replaceAll(/\?v=[0-9a-f]{16}/g, ""), await Deno.readTextFile(`${ROOT}/public/index.html`));
     const [, version] = index.match(/"\/style\.css\?v=([0-9a-f]{16})"/)!;
