@@ -1,6 +1,5 @@
 import db from "postgres";
 import { encodeHex } from "@std/encoding/hex";
-import { eTag, ifNoneMatch } from "@std/http/etag";
 import { serveDir } from "@std/http/file-server";
 import { diskCache, sweep } from "./functions/_shared/cache.ts";
 import * as rss from "./functions/_shared/rss.ts";
@@ -74,15 +73,12 @@ const VERSION = encodeHex(
 ).slice(0, 16);
 const INDEX = Deno.readTextFileSync(`${PUBLIC}/index.html`).replace(/"(\/(?:elm\.js|style\.css))"/g, `"$1?v=${VERSION}"`);
 // no-cache: a browser asks on each visit, so it always gets the page that names the live version.
-const INDEX_TAG = await eTag(INDEX, { weak: true });
 const page = (req: Request) => {
   if (req.method !== "GET" && req.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
   }
-  const headers = { "content-type": "text/html; charset=UTF-8", "cache-control": "no-cache", etag: INDEX_TAG };
-  return ifNoneMatch(req.headers.get("if-none-match"), INDEX_TAG)
-    ? new Response(INDEX, { headers })
-    : new Response(null, { status: 304, headers });
+  // NOTE: No ETag. Alternative: eTag() from @std/http. Cloudflare drops it from the page, so no visitor gets a 304.
+  return new Response(INDEX, { headers: { "content-type": "text/html; charset=UTF-8", "cache-control": "no-cache" } });
 };
 
 export default {
